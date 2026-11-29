@@ -116,6 +116,10 @@ class ShipmentService {
         invoice.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').length < 4) {
       throw StateError('송장번호 뒤 4자리 이상을 입력해 주세요.');
     }
+    if (member && invoice.trim().isNotEmpty) {
+      final rows = await SupabaseService.client.rpc('search_member_waybill_cargo', params: params);
+      return List<Map<String, dynamic>>.from(rows as List);
+    }
     final responses = await Future.wait([
       SupabaseService.client.rpc('search_shipments_for_current_user', params: params),
       if (member) SupabaseService.client.rpc('lookup_member_contact_cargo', params: params),
