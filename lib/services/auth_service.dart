@@ -84,6 +84,7 @@ class AuthService {
     String company = '',
     UserRole role = UserRole.member,
     String verificationMethod = 'email',
+    Map<String, String> cargoContacts = const {},
   }) async {
     if (!SupabaseConfig.isConfigured) {
       throw const AuthException('Supabase 설정 후 회원가입할 수 있습니다.');
@@ -106,6 +107,7 @@ class AuthService {
           'requested_role': role.name,
           'role': 'member',
           'verification_method': verificationMethod,
+          if (role == UserRole.member && cargoContacts.isNotEmpty) 'cargo_contacts': cargoContacts,
         },
       );
     } catch (e) {
@@ -174,6 +176,21 @@ class AuthService {
 
     await SupabaseService.client.auth.signOut();
     _currentUser = null;
+  }
+
+  Future<Map<String, String>> loadCargoContacts() async {
+    final data = await SupabaseService.client.rpc('my_member_cargo_contacts');
+    return Map<String, String>.from(data as Map);
+  }
+
+  Future<void> saveCargoContacts(String userId, Map<String, String> values) async {
+    if (SupabaseService.client.auth.currentUser?.id != userId) {
+      throw const AuthException('로그인이 필요합니다.');
+    }
+    await SupabaseService.client.rpc('save_member_cargo_contacts', params: {
+      for (final key in ['sender_name', 'sender_phone', 'receiver_name', 'receiver_phone'])
+        'p_$key': values[key]?.trim() ?? '',
+    });
   }
 
   Future<AppUser> updateProfile({

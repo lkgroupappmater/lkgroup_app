@@ -17,6 +17,7 @@ import '../services/schedule_service.dart';
 import '../services/shipment_service.dart';
 import '../services/shipment_filter_options_service.dart';
 import '../services/unknown_recipient_service.dart';
+import '../widgets/member_cargo_contacts.dart';
 import '../widgets/cargo_tracking_dialog.dart';
 
 class ShipmentSearchBody extends StatefulWidget {
@@ -649,8 +650,8 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     }
   }
 
-  bool _isMaskedSearchResult(Map<String, dynamic> row) =>
-      row['invoice_suffix_match'] == true || row['company_match'] == true;
+  bool _isLookupOnly(Map<String, dynamic> row) =>
+      row['contact_lookup'] == true || row['invoice_suffix_match'] == true || row['company_match'] == true;
 
   Future<void> _requestInvoiceCorrection(Map<String, dynamic> row) async {
     final user = widget.currentUser;
@@ -784,7 +785,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   void _toggleAll() {
     setState(() {
       final ids = _results
-          .where((row) => !_isMaskedSearchResult(row))
+          .where((row) => !_isLookupOnly(row))
           .map((r) => '${r['id']}')
           .toSet();
       if (ids.isNotEmpty && _selectedIds.containsAll(ids)) {
@@ -844,7 +845,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
 
   Widget _searchFixedBottomBar() {
     final selectableIds = _results
-        .where((row) => !_isMaskedSearchResult(row))
+        .where((row) => !_isLookupOnly(row))
         .map((r) => '${r['id']}')
         .toSet();
     final allSelected = selectableIds.isNotEmpty &&
@@ -1090,7 +1091,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
 
   void _toggleGroup(List<Map<String, dynamic>> rows) {
     final ids = rows
-        .where((row) => !_isMaskedSearchResult(row))
+        .where((row) => !_isLookupOnly(row))
         .map((r) => '${r['id']}')
         .toSet();
     setState(() {
@@ -1182,7 +1183,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   ) {
     final map = <String, List<Map<String, dynamic>>>{};
     for (final row in rows) {
-      final receipt = _isMaskedSearchResult(row)
+      final receipt = _isLookupOnly(row)
           ? '__invoice_suffix_${row['id']}'
           : '${row['receipt_number'] ?? ''}'.trim();
       map.putIfAbsent(receipt, () => <Map<String, dynamic>>[]).add(row);
@@ -1203,7 +1204,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
 
   void _toggleReceiptGroup(List<Map<String, dynamic>> rows) {
     final ids = rows
-        .where((row) => !_isMaskedSearchResult(row))
+        .where((row) => !_isLookupOnly(row))
         .map((r) => '${r['id']}')
         .toSet();
     setState(() {
@@ -1220,7 +1221,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
       final rows = entry.value;
       final first = rows.first;
       final normalRows = rows
-          .where((row) => !_isMaskedSearchResult(row))
+          .where((row) => !_isLookupOnly(row))
           .toList(growable: false);
       final ids = normalRows.map((r) => '${r['id']}').toSet();
       final all = ids.isNotEmpty && _selectedIds.containsAll(ids);
@@ -1268,7 +1269,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   Widget _receiptResultCard(List<Map<String, dynamic>> rows) {
     final first = rows.first;
     final normalRows = rows
-        .where((row) => !_isMaskedSearchResult(row))
+        .where((row) => !_isLookupOnly(row))
         .toList(growable: false);
     final ids = normalRows.map((r) => '${r['id']}').toSet();
     final all = ids.isNotEmpty && _selectedIds.containsAll(ids);
@@ -1390,7 +1391,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
 
   Widget _shipmentCard(Map<String, dynamic> r) {
     final id = '${r['id']}';
-    final suffixResult = _isMaskedSearchResult(r);
+    final suffixResult = _isLookupOnly(r);
     final companyResult = r['company_match'] == true;
     if (suffixResult) {
       final pending = r['correction_pending'] == true;
@@ -1409,7 +1410,11 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      companyResult
+                      r['contact_lookup'] == true && r['invoice_suffix_match'] != true
+                          ? cargoContactText(widget.language, 'matched')
+                          : r['direct_hit'] == false
+                          ? cargoContactText(widget.language, 'related')
+                          : companyResult
                           ? (widget.language == AppLanguage.english
                               ? 'Registered company match · recipient details masked'
                               : widget.language == AppLanguage.lao
@@ -1432,11 +1437,13 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
               _row(_l('화물번호'), '${r['box_number'] ?? '-'}'),
               _row(_l('송장번호'), '${r['invoice_number'] ?? '-'}'),
               _row(_l('입고날짜'), _dateOnly(r['received_at'])),
-              if (companyResult) ...[
+              if (companyResult || r['contact_lookup'] == true) ...[
                 _row(_l('이름'), '${r['consignee_name'] ?? '-'}'),
                 _row(_l('연락처'), '${r['consignee_phone'] ?? '-'}'),
               ],
-              if (!companyResult) ...[
+              if (r['contact_lookup'] == true)
+                _row(_l('상태'), '${r['status'] ?? '-'}'),
+              if (!companyResult && r['invoice_suffix_match'] == true && r['direct_hit'] != false) ...[
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,

@@ -1,4 +1,5 @@
 import '../widgets/company_verification.dart';
+import '../widgets/member_cargo_contacts.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -117,6 +118,21 @@ class _AccountBodyState extends State<AccountBody> with SharedUiTextState {
       if (mounted) widget.onLoggedIn?.call(user);
     } catch (error) {
       if (mounted) _message(_ue('접속 실패', error));
+    }
+  }
+
+  Future<void> _openCargoContacts(AppUser user) async {
+    try {
+      final values = await AuthService.instance.loadCargoContacts();
+      if (!mounted || _displayUser?.id != user.id) return;
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => CargoContactEditor(values: values, language: widget.language, userId: user.id),
+      );
+      if (mounted && saved == true) _message(_u('회원 정보를 변경했습니다.'));
+    } catch (error) {
+      if (mounted && _displayUser?.id == user.id) _message(_ue('회원 정보 변경 실패', error));
     }
   }
 
@@ -358,6 +374,9 @@ class _AccountBodyState extends State<AccountBody> with SharedUiTextState {
               if (user.role == UserRole.member && user.company.trim().isNotEmpty)
                 CompanyVerificationStatus(key: ValueKey('${user.id}|${user.name}|${user.phone}|${user.company}'), language: widget.language),
               _info(_t('address'), user.address),
+              if (user.role == UserRole.member)
+                ListTile(title: Text(cargoContactText(widget.language, 'title')),
+                  trailing: const Icon(Icons.edit_outlined), onTap: () => _openCargoContacts(user)),
             ],
           ),
         ),
@@ -410,6 +429,7 @@ class _SignupDialogState extends State<_SignupDialog> {
   final _password = TextEditingController();
   final _passwordConfirm = TextEditingController();
   final _phone = TextEditingController();
+  final _cargoContacts = <String, String>{};
   final _company = TextEditingController();
   final _emailCode = TextEditingController();
 
@@ -454,6 +474,7 @@ class _SignupDialogState extends State<_SignupDialog> {
         phone: FormValidators.normalizePhone(_phone.text),
         company: _company.text.trim(),
         role: _role,
+        cargoContacts: _cargoContacts,
       );
 
       if (!result.emailConfirmationRequired) {
@@ -619,6 +640,8 @@ class _SignupDialogState extends State<_SignupDialog> {
                   ),
                   validator: (v) => _validation(FormValidators.phone(v)),
                 ),
+                if (_role == UserRole.member)
+                  CargoContactFields(values: _cargoContacts, language: widget.language, readOnly: _codeSent),
                 TextFormField(
                   controller: _company,
                   readOnly: _codeSent,

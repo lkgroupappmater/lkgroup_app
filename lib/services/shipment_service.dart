@@ -102,63 +102,37 @@ class ShipmentService {
       final response = await WaybillIntakeService.call('customer_id_search', {'customer_code': customerCode, 'route': route == '전체' ? '' : route, 'year': year == '전체' ? null : parsedYear, 'voyage': voyageValue, 'box_number': boxNumber.trim(), 'invoice': invoice.trim(), 'phone': phone.trim()});
       return List<Map<String, dynamic>>.from(response['shipments'] as List);
     }
-    final rows = await SupabaseService.client.rpc(
-      'search_shipments_for_current_user',
-      params: {
-        'p_route': route == '전체' ? '' : route,
-        'p_year': year == '전체' ? null : parsedYear,
-        'p_voyage': voyageValue,
-        'p_box_number': boxNumber.trim(),
-        'p_invoice': invoice.trim(),
-        'p_recipient': recipient.trim(),
-        'p_phone': phone.trim(),
-      },
-    );
-
-    final result = List<Map<String, dynamic>>.from(rows as List);
-
-    // A member may need to recover cargo whose recipient name/phone was entered
-    // incorrectly at the logistics center.  The dedicated RPC accepts an exact
-    // invoice suffix of at least four characters and only returns masked
-    // recipient data.  It is deliberately separate from the normal RLS-scoped
-    // result so an invoice suffix never opens another customer's full record.
-    if (currentUser.role == UserRole.member && invoice.trim().isNotEmpty) {
-      final suffix = invoice
-          .trim()
-          .toLowerCase()
-          .replaceAll(RegExp(r'[^a-z0-9]'), '');
-      if (suffix.length < 4) {
-        throw StateError('송장번호 뒤 4자리 이상을 입력해 주세요.');
-      }
-      final maskedRaw = await SupabaseService.client.rpc(
-        'search_shipments_by_invoice_suffix',
-        params: {'p_invoice_suffix': suffix},
-      );
-      final existingIds = result.map((row) => '${row['id']}').toSet();
-      for (final raw in List<Map<String, dynamic>>.from(maskedRaw as List)) {
-        if (existingIds.add('${raw['id']}')) result.add(raw);
+    final params = {
+      'p_route': route == '전체' ? '' : route,
+      'p_year': year == '전체' ? null : parsedYear,
+      'p_voyage': voyageValue,
+      'p_box_number': boxNumber.trim(),
+      'p_invoice': invoice.trim(),
+      'p_recipient': recipient.trim(),
+      'p_phone': phone.trim(),
+    };
+    final member = currentUser.role == UserRole.member;
+    if (member && invoice.trim().isNotEmpty &&
+        invoice.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').length < 4) {
+      throw StateError('송장번호 뒤 4자리 이상을 입력해 주세요.');
+    }
+    final responses = await Future.wait([
+      SupabaseService.client.rpc('search_shipments_for_current_user', params: params),
+      if (member) SupabaseService.client.rpc('lookup_member_contact_cargo', params: params),
+      if (member) SupabaseService.client.rpc('search_shipments_by_registered_company', params: params),
+    ]);
+    final byId = <String, Map<String, dynamic>>{};
+    for (final response in responses) {
+      for (final row in List<Map<String, dynamic>>.from(response as List)) {
+        final id = '${row['id']}';
+        final prior = byId[id];
+        if (prior == null || (prior['contact_lookup'] == true &&
+            row['contact_lookup'] != true && row['company_match'] != true)) {
+          byId[id] = row;
+        }
       }
     }
-
-    // The database returns complete company cargo only after administrator verification.
-    if (currentUser.role == UserRole.member) {
-      final companyRaw = await SupabaseService.client.rpc(
-        'search_shipments_by_registered_company',
-        params: {
-          'p_route': route == '전체' ? '' : route,
-          'p_year': year == '전체' ? null : parsedYear,
-          'p_voyage': voyageValue,
-          'p_box_number': boxNumber.trim(),
-          'p_invoice': invoice.trim(),
-          'p_recipient': recipient.trim(),
-          'p_phone': phone.trim(),
-        },
-      );
-      final existingIds = result.map((row) => '${row['id']}').toSet();
-      for (final row in List<Map<String, dynamic>>.from(companyRaw as List)) {
-        if (existingIds.add('${row['id']}')) result.add(row);
-      }
-    }
+    final result = byId.values.toList();
 
     // 관리자·직원·협력/파트너 검색에서는 수취인 불명 화물도 일반 화물 검색 결과
     // 아래에 보여야 합니다. 과거 RPC 버전에 recipient_unknown 제외 조건이 남아 있어도

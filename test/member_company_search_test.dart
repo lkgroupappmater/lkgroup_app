@@ -56,7 +56,7 @@ void main() {
   });
   test('full owned rows and invoice recovery win over masked company duplicates', () async {
     responses['search_shipments_for_current_user'] = [{'id': 1, 'consignee_name': 'Owner'}];
-    responses['search_shipments_by_invoice_suffix'] = [{'id': 2, 'invoice_suffix_match': true}];
+    responses['lookup_member_contact_cargo'] = [{'id': 2, 'invoice_suffix_match': true}];
     responses['search_shipments_by_registered_company'] = [
       {'id': 1, 'company_match': true}, {'id': 2, 'company_match': true}, {'id': 3, 'company_match': true}
     ];
@@ -67,6 +67,24 @@ void main() {
     expect(rows[1]['invoice_suffix_match'], isTrue);
     expect(rows[2]['company_match'], isTrue);
   });
+  test('registered-contact lookup uses the selected trip and merges a related item once', () async {
+    responses['lookup_member_contact_cargo'] = [
+      {'id': 4, 'contact_lookup': true, 'invoice_suffix_match': true, 'direct_hit': true, 'consignee_name': 'R***'},
+      {'id': 5, 'contact_lookup': true, 'invoice_suffix_match': true, 'direct_hit': false, 'invoice_number': '••••'},
+    ];
+    final rows = await ShipmentService.instance.searchRows(currentUser: member, invoice: 'WB-1234',
+        route: 'SEA', year: '2026년', voyage: '03항차', recipient: member.name, phone: member.phone);
+    expect(rows.map((r) => r['id']), [4, 5]);
+    expect(rows.last['direct_hit'], isFalse);
+    expect(rows.last['invoice_number'], '••••');
+    final request = calls.singleWhere((r) => r.url.path.endsWith('/lookup_member_contact_cargo'));
+    expect(jsonDecode(request.body), {
+      'p_route': 'SEA', 'p_year': 2026, 'p_voyage': '03', 'p_box_number': '',
+      'p_invoice': 'WB-1234', 'p_recipient': member.name, 'p_phone': member.phone,
+    });
+    expect(calls.any((r) => r.url.path.endsWith('search_shipments_by_invoice_suffix')), isFalse);
+  });
+
   test('company status and review use DB RPCs without client-supplied identity', () async {
     responses['my_company_verification'] = {'id': 7, 'status': 'pending', 'company': 'Company'};
     expect((await CompanyVerificationService.mine())['status'], 'pending');
