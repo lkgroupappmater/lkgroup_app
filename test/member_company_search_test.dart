@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lkgroup_app/core/app_language.dart';
 import 'package:lkgroup_app/services/company_verification_service.dart';
 import 'package:lkgroup_app/widgets/company_verification.dart';
+import 'package:lkgroup_app/widgets/member_cargo_contacts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -54,18 +55,50 @@ void main() {
     expect(params['p_voyage'], '09');
     expect(params.containsKey('p_company'), isFalse);
   });
-  test('full owned rows and invoice recovery win over masked company duplicates', () async {
-    responses['search_shipments_for_current_user'] = [{'id': 1, 'consignee_name': 'Owner'}];
-    responses['search_shipments_by_invoice_suffix'] = [{'id': 2, 'invoice_suffix_match': true}];
-    responses['search_shipments_by_registered_company'] = [
-      {'id': 1, 'company_match': true}, {'id': 2, 'company_match': true}, {'id': 3, 'company_match': true}
+  test('waybill results preserve the server decision when legacy ownership overlaps', () async {
+    responses['search_member_waybill_cargo'] = [
+      {'id': 1, 'consignee_name': 'Owner', 'receipt_number': 'LKS 0001'},
+      {'id': 2, 'invoice_suffix_match': true, 'direct_hit': true},
+      {'id': 3, 'invoice_suffix_match': true, 'direct_hit': false},
     ];
     final rows = await ShipmentService.instance.searchRows(currentUser: member, invoice: '1234');
     expect(rows.length, 3);
-    expect(rows[0]['consignee_name'], 'Owner');
-    expect(rows[0]['company_match'], isNull);
+    expect(rows.first['receipt_number'], 'LKS 0001');
     expect(rows[1]['invoice_suffix_match'], isTrue);
-    expect(rows[2]['company_match'], isTrue);
+    expect(rows.last['direct_hit'], isFalse);
+    expect(calls.map((r) => r.url.pathSegments.last), ['search_member_waybill_cargo']);
+  });
+  test('registered-contact lookup uses the selected trip and merges a related item once', () async {
+    responses['search_member_waybill_cargo'] = [
+      {'id': 4, 'contact_lookup': true, 'invoice_suffix_match': true, 'direct_hit': true, 'consignee_name': 'R***'},
+      {'id': 5, 'contact_lookup': true, 'invoice_suffix_match': true, 'direct_hit': false, 'invoice_number': '••••'},
+    ];
+    final rows = await ShipmentService.instance.searchRows(currentUser: member, invoice: 'WB-1234',
+        route: 'SEA', year: '2026년', voyage: '03항차', recipient: member.name, phone: member.phone);
+    expect(rows.map((r) => r['id']), [4, 5]);
+    expect(rows.last['direct_hit'], isFalse);
+    expect(rows.last['invoice_number'], '••••');
+    final request = calls.singleWhere((r) => r.url.path.endsWith('/search_member_waybill_cargo'));
+    expect(jsonDecode(request.body), {
+      'p_route': 'SEA', 'p_year': 2026, 'p_voyage': '03', 'p_box_number': '',
+      'p_invoice': 'WB-1234', 'p_recipient': member.name, 'p_phone': member.phone,
+    });
+    expect(calls.any((r) => r.url.path.endsWith('search_shipments_by_invoice_suffix')), isFalse);
+  });
+
+  testWidgets('sender and receiver fields validate each person separately', (tester) async {
+    final key = GlobalKey<FormState>();
+    final values = <String,String>{};
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Form(key: key,
+        child: CargoContactFields(values: values, language: AppLanguage.english)))));
+    expect(key.currentState!.validate(), isTrue);
+    await tester.enterText(find.byKey(const ValueKey('sender_name')), 'Sender');
+    await tester.enterText(find.byKey(const ValueKey('receiver_phone')), '02055550101');
+    expect(key.currentState!.validate(), isFalse);
+    await tester.enterText(find.byKey(const ValueKey('sender_phone')), '+82 10 0000 1234');
+    await tester.enterText(find.byKey(const ValueKey('receiver_name')), 'Receiver');
+    expect(key.currentState!.validate(), isTrue);
+    expect(values['receiver_phone'], '02055550101');
   });
   test('company status and review use DB RPCs without client-supplied identity', () async {
     responses['my_company_verification'] = {'id': 7, 'status': 'pending', 'company': 'Company'};
