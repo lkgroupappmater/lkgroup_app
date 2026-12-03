@@ -13,7 +13,12 @@ test('generator, account refresh and isolation preserve the row-fitting calculat
  const after=readCompound(files['xl/vbaProject.bin']);
  for(const e of before.entries.filter(e=>e.type===2&&!['Module1','ThisWorkbook','_VBA_PROJECT'].includes(e.name)))assert.deepEqual(after.entries.find(n=>n.name===e.name).data,e.data,e.name);
  const oldCode=text.decode(decompressVba(before.entries.find(e=>e.name==='Module1').data)),newCode=text.decode(decompressVba(after.entries.find(e=>e.name==='Module1').data));
- assert.equal(newCode.split('Public Sub CreateInvoiceSheets02To100()')[0].replace(/    LK(?:EnsureUngrouped|RefreshInvoiceAccount s)\r\n/g,''),oldCode.split('Public Sub CreateInvoiceSheets02To100()')[0]);
+ const batchFit='    If lkBulkRunning Then\r\n        s.Calculate\r\n    Else\r\n        Application.Calculate\r\n    End If';
+ assert.ok(newCode.includes(batchFit));
+ const originalFit=newCode.split('Public Sub CreateInvoiceSheets02To100()')[0]
+  .replace(/' LK_BULK_INDEX_V1\r\n(?:Private lkBulk[^\r]*\r\n)+\r\n/,'')
+  .replace(batchFit,'    Application.Calculate').replace(/    LK(?:EnsureUngrouped|RefreshInvoiceAccount s)\r\n/g,'');
+ assert.equal(originalFit,oldCode.split('Public Sub CreateInvoiceSheets02To100()')[0]);
  assert.doesNotMatch(newCode,/For i = 2 To 100/);assert.match(newCode,/For Each value In bills/);assert.match(newCode,/s.Range\("N2"\).Value = nm/);assert.match(newCode,/customerName/);assert.match(newCode,/If billCol = 0 Then/);
  const nextButtons=new TextDecoder().decode(files['xl/drawings/button.vml']);assert.match(nextButtons,/모든 명세서 생성/);
  for(const macro of ['FitCurrentInvoiceRows','FitAllInvoiceRows']){const shape=x=>x.match(/<v:shape\b[\s\S]*?<\/v:shape>/g).find(s=>s.includes(macro));assert.equal(shape(new TextDecoder().decode(bytes('statement-buttons.vml'))),shape(nextButtons));}

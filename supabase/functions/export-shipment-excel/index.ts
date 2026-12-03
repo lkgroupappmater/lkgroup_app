@@ -1,10 +1,11 @@
 import {applyDiscountMatching,stageDiscountHelperRebuild} from './discount-workbook.mjs';
 import {inlineRichTextStrings,preserveCellText} from './cell-text-format.mjs';
 import {DISCOUNT_MATCH_VERSION} from './discount-matching.mjs';
-import {discardCalculationChain,validateWorkbookPackage,WORKBOOK_PACKAGE_VERSION} from './workbook-package.mjs';
+import {discardCalculationChain,compactWorkbook,validateWorkbookPackage,WORKBOOK_PACKAGE_VERSION} from './workbook-package.mjs';
 import {repairApprovedTemplateHeaders} from './template-header-repair.mjs';
 import {repairApprovedWorkbookFonts,APPROVED_FONT_VERSION} from './approved-font-repair.mjs';
-import {beginTemplateStyleGuard} from './template-style-guard.mjs';
+import {beginTemplateStyleGuard,styleTables} from './template-style-guard.mjs';
+import {repairStatementNotices} from './statement-notice-format.mjs';
 import {applyFreightMinimum,FREIGHT_MINIMUM_VERSION} from './freight-minimum.mjs';
 import {rewriteWorksheetRows,worksheetRowEntries,worksheetMetadata} from './worksheet-rows.mjs';
 import { applyUnknownPrefixZones } from './unknown-zone.mjs';
@@ -2059,7 +2060,7 @@ function wireStatementPaymentAccounts(files: Record<string, Uint8Array>): void {
 }
 // Repair recognized formulas and explicitly approved legacy fonts only. Cargo
 // input, customer matching, receipt assignment and macro execution are unchanged.
-async function repairMinimumBytes(bytes:Uint8Array,templateDate:string,routeKey:string) {
+async function repairMinimumBytes(bytes:Uint8Array,templateDate:string,routeKey:string,forBase=false) {
   const files=await unzipWorkbook(bytes,{Unzip});
   const calculationChain=discardCalculationChain(files);
   validateWorkbookFormulas(files);
@@ -2069,7 +2070,11 @@ async function repairMinimumBytes(bytes:Uint8Array,templateDate:string,routeKey:
   if(discount.changed)repair.changed_count++;
   const approvedFonts=repairApprovedWorkbookFonts(files,templateDate,{force:['kr_la_sea','kr_la_air'].includes(routeKey)});
   if(approvedFonts?.changed_cells)repair.changed_count++;
-  const integrity={...validateWorkbookFormulas(files),discount_identity:discount,approved_fonts:approvedFonts??{version:APPROVED_FONT_VERSION,applicable:false},freight_minimum_version:FREIGHT_MINIMUM_VERSION,freight_minimum_changed:repair.changed_count,calculation_chain_reset:calculationChain,package_integrity:validateWorkbookPackage(files)};
+  const noticeRepairs=repairStatementNotices(files,styleTables(strFromU8(files['xl/styles.xml'])),forBase&&routeKey==='kr_la_sea');
+  if(noticeRepairs)repair.changed_count++;
+  const compact=forBase?compactWorkbook(files):null;
+  if(compact?.changed)repair.changed_count++;
+  const integrity={...(compact?{base_compaction:compact}:{}),...validateWorkbookFormulas(files),statement_notice_repairs:noticeRepairs,discount_identity:discount,approved_fonts:approvedFonts??{version:APPROVED_FONT_VERSION,applicable:false},freight_minimum_version:FREIGHT_MINIMUM_VERSION,freight_minimum_changed:repair.changed_count,calculation_chain_reset:calculationChain,package_integrity:validateWorkbookPackage(files)};
   return {bytes:repair.changed_count?await zipWorkbook(files,{Zip,ZipPassThrough}):bytes,repair,integrity};
 }
 async function storeVerifiedMinimum(admin:any,path:string,bytes:Uint8Array,fileName:string,metadata:Record<string,unknown>={}) {
@@ -2195,7 +2200,7 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
         let downloadBytes=new Uint8Array(await blob.arrayBuffer());
         let minimumIntegrity=baseTemplate.policy_summary.integrity;
         if(minimumIntegrity.freight_minimum_version!==FREIGHT_MINIMUM_VERSION||minimumIntegrity.discount_identity?.version!==DISCOUNT_MATCH_VERSION||minimumIntegrity.package_integrity?.version!==WORKBOOK_PACKAGE_VERSION||(minimumIntegrity.approved_fonts??minimumIntegrity.template_styles?.approved_fonts)?.version!==APPROVED_FONT_VERSION) {
-          const fixed=await repairMinimumBytes(downloadBytes,baseTemplate.updated_at,routeKey);downloadBytes=fixed.bytes;minimumIntegrity=fixed.integrity;
+          const fixed=await repairMinimumBytes(downloadBytes,baseTemplate.updated_at,routeKey,true);downloadBytes=fixed.bytes;minimumIntegrity={...minimumIntegrity,...fixed.integrity,base_compaction:{...minimumIntegrity.base_compaction,...fixed.integrity.base_compaction}};
           if(fixed.repair.changed_count) {
             const basePath=`base/${routeKey}/${crypto.randomUUID()}_${baseTemplate.file_name}`;
             await storeVerifiedMinimum(admin,basePath,downloadBytes,baseTemplate.file_name);
@@ -2428,7 +2433,8 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
     inlineRichTextStrings(files);
     const headerRepair=repairApprovedTemplateHeaders(files,String(template.storage_path));
     const approvedFonts=repairApprovedWorkbookFonts(files,String(template.updated_at??template.uploaded_at),{force:['kr_la_sea','kr_la_air'].includes(routeKey)});
-    beginTemplateStyleGuard(files,{headerRepair,approvedFonts:approvedFonts??{version:APPROVED_FONT_VERSION,applicable:false}});
+    const noticeRepairs=repairStatementNotices(files,styleTables(strFromU8(files['xl/styles.xml'])),useBase&&routeKey==='kr_la_sea');
+    beginTemplateStyleGuard(files,{headerRepair,noticeRepairs,approvedFonts:approvedFonts??{version:APPROVED_FONT_VERSION,applicable:false}});
     if(headerRepair)console.log('[EXCEL] approved header formats restored',JSON.stringify(headerRepair));
 
     // Preserve the uploaded delivery sheets in both BASEs, including carrier

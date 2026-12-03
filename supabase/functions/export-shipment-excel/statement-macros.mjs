@@ -1,4 +1,5 @@
 import {preserveTemplateHeaderFonts} from './template-header-macros.mjs';
+import {optimizeStatementBatch} from './statement-batch.mjs';
 // MS-CFB / MS-OVBA edits preserve issued numbers, formulas and row-fit procedures.
 // Workbook presentation changes are limited to buttons, conditional fills and tabs.
 // Format references: Microsoft [MS-CFB] and [MS-OVBA] 2.3.4 / 2.4.1.
@@ -200,14 +201,15 @@ export function upgradeStatementMacros(files){
   }
   if(indexOfBytes(src,marker)>=0){
    present=true;const tabbed=addStatementTabColors(src),special=addSpecialStatements(tabbed||src),defaults=addStatementDefaultTabs(special||tabbed||src);
-   if(tabbed||special||defaults){e.data=compressVba(defaults||special||tabbed);if(offset){if(offsetRecord<0)throw Error('Missing delivery-tab module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
+   const batch=optimizeStatementBatch(defaults||special||tabbed||src);
+   if(tabbed||special||defaults||batch){e.data=compressVba(batch||defaults||special||tabbed);if(offset){if(offsetRecord<0)throw Error('Missing delivery-tab module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
    continue;
   }
   const start=indexOfBytes(src,entry);if(start<0)continue;present=true;let finish=indexOfBytes(src,end,start);if(finish<0)throw Error('Invoice generator is incomplete');
   const old=new TextDecoder('windows-1252').decode(src.subarray(start,finish));
   if(old.includes('LK_CURRENT_VOYAGE_STATEMENTS_V1')){const next=indexOfBytes(src,ascii.encode('Public Sub CreateCurrentVoyageInvoiceSheets()'),finish);if(next<0)throw Error('Current-voyage generator is incomplete');finish=indexOfBytes(src,end,next);if(finish<0)throw Error('Current-voyage generator is incomplete');}
   else if(!/For i = 2 To 100\b/.test(old))throw Error('Invoice generator has another revision; review before updating');
-  const generated=join([src.subarray(0,start),ascii.encode(GENERATOR),src.subarray(finish+end.length)]),tabbed=addStatementTabColors(generated)||generated,special=addSpecialStatements(tabbed)||tabbed,next=addStatementDefaultTabs(special)||special;e.data=compressVba(next);const roundtrip=decompressVba(e.data);if(indexOfBytes(roundtrip,marker)<0)throw Error('VBA roundtrip failed');if(offset){if(offsetRecord<0)throw Error('Missing VBA module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;
+  const generated=join([src.subarray(0,start),ascii.encode(GENERATOR),src.subarray(finish+end.length)]),tabbed=addStatementTabColors(generated)||generated,special=addSpecialStatements(tabbed)||tabbed,defaults=addStatementDefaultTabs(special)||special,next=optimizeStatementBatch(defaults)||defaults;e.data=compressVba(next);const roundtrip=decompressVba(e.data);if(indexOfBytes(roundtrip,marker)<0)throw Error('VBA roundtrip failed');if(offset){if(offsetRecord<0)throw Error('Missing VBA module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;
  }
  if(!present){if(Object.entries(files).some(([p,b])=>/\.(xml|vml)$/.test(p)&&/CreateInvoiceSheets02To100/.test(new TextDecoder().decode(b))))throw Error('Invoice macro source needs review');return {present:false,changed:false};}
  if(changed){if(dirChanged)dirEntry.data=compressVba(dir);const cache=c.entries.find(e=>e.name==='_VBA_PROJECT');if(cache)cache.data=new Uint8Array([0xcc,0x61,0xff,0xff,0,3,0]);for(const e of c.entries)if(e.name.startsWith('__SRP_'))e.data=new Uint8Array();files['xl/vbaProject.bin']=writeCompound(c);}

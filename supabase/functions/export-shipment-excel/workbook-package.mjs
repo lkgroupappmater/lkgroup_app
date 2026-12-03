@@ -6,6 +6,73 @@ const unescape=s=>String(s).replaceAll('&quot;','"').replaceAll('&apos;',"'").re
 const attr=(s,n)=>unescape(s.match(new RegExp(`(?:^|\\s)${n}="([^"]*)"`))?.[1]||'');
 const tags=(xml,name)=>[...xml.matchAll(new RegExp(`<(?:[\\w.-]+:)?${name}\\b[^>]*>`,`g`))].map(m=>m[0]);
 export const WORKBOOK_PACKAGE_VERSION='2026-11-21.package-links-v1';
+export const BASE_COMPACTION_VERSION='2026-12-03.base-compact-v1';
+
+// Preserve each drawing's relationship ID, dimensions and original pixels. Normal
+// DrawingML and its VML fallback often contain two identical EMF files.
+export function compactWorkbook(files){
+ const groups=new Map(),duplicates=new Map(),links=new Map();
+ const types=text(files['[Content_Types].xml']);
+ const overrides=new Map(tags(types,'Override').map(t=>[attr(t,'PartName').slice(1),attr(t,'ContentType')]));
+ const defaults=new Map(tags(types,'Default').map(t=>[attr(t,'Extension').toLowerCase(),attr(t,'ContentType')]));
+ for(const path of Object.keys(files).sort()){
+  const match=/^xl\/media\/(image\d+)\.(emf|wmf|png|jpe?g|gif|bmp)$/i.exec(path);
+  if(!match || files['xl/media/_rels/'+match[1]+'.'+match[2]+'.rels'])continue;
+  const bytes=files[path],ext=match[2].toLowerCase(),mime=overrides.get(path)||defaults.get(ext);
+  if(!mime)continue;
+  const key=[ext,mime,bytes.length].join('/');
+  const candidates=groups.get(key)||[];
+  const original=candidates.find(p=>identical(files[p],bytes));
+  if(original)duplicates.set(path,original);
+  else {candidates.push(path);groups.set(key,candidates);}
+ }
+ const unsafe=new Set();
+ if(duplicates.size){
+  for(const path of Object.keys(files)){
+   if(path.endsWith('.rels')){
+    const source=sourcePart(path);
+    for(const tag of tags(text(files[path]),'Relationship')){
+     if(attr(tag,'TargetMode')==='External')continue;
+     const target=attr(tag,'Target'),part=resolve(source,target);
+     if(!duplicates.has(part))continue;
+     if(!attr(tag,'Type').endsWith('/image')||!target.endsWith(part.split('/').pop())||!tag.includes('Target="'+target+'"')){unsafe.add(part);continue;}
+     const list=links.get(part)||[];
+     list.push({path,tag,target});links.set(part,list);
+    }
+   }else if(/^xl\/(drawings|ctrlProps)\/.*\.(vml|xml)$/i.test(path)){
+    const xml=text(files[path]);
+    for(const part of duplicates.keys())if(xml.includes('/'+part.split('/').pop()))unsafe.add(part);
+   }
+  }
+ }
+ const edits=new Map(),removed=new Set();let bytesSaved=0,relCount=0;
+ for(const [part,original] of duplicates){
+  if(unsafe.has(part)||!links.has(part))continue;
+  for(const {path,tag,target} of links.get(part)){
+   const newTarget=target.slice(0,-part.split('/').pop().length)+original.split('/').pop();
+   const xml=edits.get(path)??text(files[path]);
+   edits.set(path,xml.replace(tag,()=>tag.replace('Target="'+target+'"','Target="'+newTarget+'"')));relCount++;
+  }
+  bytesSaved+=files[part].length;removed.add(part);
+ }
+ for(const [path,xml] of edits)files[path]=enc.encode(xml);
+ if(removed.size){
+  for(const path of removed)delete files[path];
+  const newTypes=types.replace(/<(?:[\w.-]+:)?Override\b[^>]*\/>/g,tag=>removed.has(attr(tag,'PartName').slice(1))?'':tag);
+  if(newTypes!==types)files['[Content_Types].xml']=enc.encode(newTypes);
+ }
+ const wb=text(files['xl/workbook.xml']);
+ // A newly generated workbook must populate derived values once. Further edits
+ // should use Excel's dependency graph, including when the user saves a voyage.
+ const calc=wb.replace(/<calcPr\b[^>]*>/,tag=>tag.replace(/\bforceFullCalc="(?:1|true)"/,'forceFullCalc="0"'));
+ if(wb!==calc)files['xl/workbook.xml']=enc.encode(calc);
+ return {version:BASE_COMPACTION_VERSION,duplicate_images_removed:removed.size,rewired_image_links:relCount,uncompressed_bytes_removed:bytesSaved,smart_calculation:!/\bforceFullCalc="(?:1|true)"/.test(calc),changed:removed.size>0||calc!==wb};
+}
+function identical(a,b){
+ if(a.length!==b.length)return false;
+ for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+ return true;
+}
 function sourcePart(path){
  if(path==='_rels/.rels')return '';
  const m=path.match(/^(.*\/)?_rels\/([^/]+)\.rels$/);
