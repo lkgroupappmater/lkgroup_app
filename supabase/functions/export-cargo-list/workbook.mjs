@@ -51,7 +51,6 @@ export function buildCargoWorkbookResult(rows,meta,zip,sourceBytes=null){
   if(projectCargoSheet(files,sourceBytes,rows,meta,zip,fieldValue,localized)){
    validateWorkbookPackage(files);return {bytes:zip.zipSync(files,{level:6}),layoutSource:meta.layoutSource};
   }
-  if(meta.layoutSource==='voyage')throw Error('등록된 항차 원본에서 물품 입고 내역 시트를 찾을 수 없습니다.');
  }
  const name='xl/worksheets/sheet1.xml',source=decoder.decode(files[name]);
  const sample=source.match(/<x:row\b[^>]*r="6"[^>]*>[\s\S]*?<\/x:row>/)?.[0]||'';

@@ -2,13 +2,13 @@ import {buildCargoWorkbookResult,cargoFields} from './workbook.mjs';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Content-Type':'application/json'};
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers});
 async function loadForm(admin,routeKey,year,voyage){
- const exact=await admin.from('shipment_excel_templates').select('storage_path').eq('route_key',routeKey).eq('shipment_year',year).eq('voyage',voyage).maybeSingle();
- if(exact.error)throw exact.error;
- const base=exact.data?null:await admin.from('shipment_excel_base_templates').select('storage_path').eq('route_key',routeKey).eq('active',true).maybeSingle();
+ const exact=voyage==null?null:await admin.from('shipment_excel_templates').select('storage_path').eq('route_key',routeKey).eq('shipment_year',year).eq('voyage',voyage).maybeSingle();
+ if(exact?.error)throw exact.error;
+ const base=exact?.data?null:await admin.from('shipment_excel_base_templates').select('storage_path').eq('route_key',routeKey).eq('active',true).maybeSingle();
  if(base?.error)throw base.error;
- const record=exact.data??base?.data;
+ const record=exact?.data??base?.data;
  if(!record)return {bytes:null,kind:'numbered'};
- const path=String(record.storage_path??''),kind=exact.data?'voyage':'base';
+ const path=String(record.storage_path??''),kind=exact?.data?'voyage':'base';
  if(path.startsWith('database://')){
   const hash=path.slice('database://'.length);
   if(!/^[a-f0-9]{64}$/.test(hash))throw Error('입고 양식 원본 식별자가 올바르지 않습니다.');
@@ -59,7 +59,15 @@ export function createCargoListHandler({createClient,url,anonKey,serviceKey,zip,
    if(!rows.length&&form.kind!=='voyage')return json(404,{error:'선택 항차의 입고 원본 또는 조회 가능한 화물이 없습니다.'});
    const safe=v=>String(v).replace(/[^A-Za-z0-9_-]/g,'_');
    const fileName=`${safe(route.file_prefix||routeKey)}_${year}_V${safe(voyage)}_CARGO_LIST.xlsx`,path=`${routeKey}/${year}/V${safe(voyage)}/${uuid()}_${fileName}`;
-   const {bytes,layoutSource}=buildCargoWorkbookResult(rows,{route:route.display_name,year,voyage,language:body.language,layoutSource:form.kind,fullForm:profile.role!=='partner'},zip,form.bytes);
+   const meta={route:route.display_name,year,voyage,language:body.language,fullForm:profile.role!=='partner'};
+   const build=f=>buildCargoWorkbookResult(rows,{...meta,layoutSource:f.kind},zip,f.bytes);
+   let result=build(form);
+   if(form.kind==='voyage'&&result.layoutSource==='numbered'){
+    // Some regional workbooks only contain airline or invoice sheets.
+    const base=await loadForm(admin,routeKey,year,null);
+    if(base.bytes)result=build(base);
+   }
+   const {bytes,layoutSource}=result;
    const {error}=await admin.storage.from('shipment-excel-exports').upload(path,bytes,{contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',upsert:false});
    if(error)throw error;
    return json(200,{ok:true,file_name:fileName,storage_path:path,shipment_count:rows.length,layout_source:layoutSource});

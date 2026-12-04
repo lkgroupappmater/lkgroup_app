@@ -32,7 +32,7 @@ function zip(s=source()){
   'xl/workbook.xml':xml('<x:workbook><x:sheets><x:sheet name="Cargo" sheetId="1" r:id="s"/></x:sheets></x:workbook>'),
   'xl/_rels/workbook.xml.rels':xml('<Relationships>'+rel('s','worksheet','worksheets/sheet1.xml')+'</Relationships>'),
   'xl/worksheets/sheet1.xml':xml('<x:worksheet><x:dimension ref="A1:Q6"/><x:sheetData><x:row r="6"><x:c r="B6" s="1"/></x:row></x:sheetData></x:worksheet>')};
- return {unzipSync(_bytes,options){return options?Object.fromEntries(Object.entries(s).filter(([name,value])=>options.filter({name,originalSize:value.length}))):{...parts};},zipSync(parts){return parts;}};
+ return {unzipSync(_bytes,options){const original=typeof s==='function'?s(_bytes):s;return options?Object.fromEntries(Object.entries(original).filter(([name,value])=>options.filter({name,originalSize:value.length}))):{...parts};},zipSync(parts){return parts;}};
 }
 const meta={route:'Test',year:2026,voyage:'07',language:'ko',layoutSource:'voyage',fullForm:true};
 const rows=[{box_number:'S001(02)',consignee_name:'CURRENT',quantity:0,invoice_number:'00017',received_at:'2026-12-04'},
@@ -70,16 +70,18 @@ test('a subtotal does not discard placeholders in a second cargo block',()=>{
  const s=sheetOf(buildCargoWorkbookResult([],meta,zip(source(modified)),new Uint8Array(1)));
  assert.match(cell(s,'B16'),/S210/);assert.match(cell(s,'E16'),/<v>0<\/v>/);
 });
-test('unavailable voyage layouts are never silently replaced, and DB-only voyages keep numeric gaps',()=>{
+test('valid workbooks without intake sheets and DB-only voyages preserve numeric gaps',()=>{
  const missing=source();missing['xl/workbook.xml']=xml('<workbook><sheets><sheet name="Rates" r:id="cargo"/></sheets></workbook>');
- assert.throws(()=>buildCargoWorkbookResult(rows,meta,zip(missing),new Uint8Array(1)),/입고 내역 시트/);
+ assert.equal(buildCargoWorkbookResult(rows,meta,zip(missing),new Uint8Array(1)).layoutSource,'numbered');
+ const invalid=source('<x:worksheet><x:sheetData/></x:worksheet>');
+ assert.throws(()=>buildCargoWorkbookResult(rows,meta,zip(invalid),new Uint8Array(1)),/수량 열/);
  const input=[{box_number:'B10-01',quantity:1},{box_number:'B10-04',quantity:0,notes:'literal $&'}];
  const out=buildCargoWorkbookResult(input,{...meta,layoutSource:'base'},zip(missing),new Uint8Array(1)),s=sheetOf(out);
  assert.equal(out.layoutSource,'numbered');assert.match(cell(s,'B6'),/B10-01/);assert.match(cell(s,'B9'),/B10-04/);assert.match(cell(s,'P9'),/literal \$&amp;/);
  assert.doesNotMatch(s,/r="B7"|r="B8"/);
 });
 
-function handlerHarness({role='staff',rows:visible=[],voyagePath='voyage.xlsx',failed=false,pages}={}){
+function handlerHarness({role='staff',rows:visible=[],voyagePath='voyage.xlsx',failed=false,pages,sourceParts}={}){
  let uploads=0,formReads=0,reads=0;const paths=[];
  function createClient(_url,key){
   const reader=key==='anon';
@@ -95,11 +97,11 @@ function handlerHarness({role='staff',rows:visible=[],voyagePath='voyage.xlsx',f
      },then(resolve,reject){assert.equal(reader,true);assert.equal(table,'shipments');return Promise.resolve({data:pages?pages[reads++]:visible}).then(resolve,reject);}
     };return q;
    },
-   storage:{from(bucket){return {async download(path){assert.equal(bucket,'shipment-excel-templates');paths.push(path);return failed?{error:{message:'missing'}}:{data:new Blob(['fixture'])};},
+   storage:{from(bucket){return {async download(path){assert.equal(bucket,'shipment-excel-templates');paths.push(path);return failed?{error:{message:'missing'}}:{data:new Blob([path])};},
     async upload(){assert.equal(bucket,'shipment-excel-exports');uploads++;return {};}};}}
   };
  }
- const run=()=>createCargoListHandler({createClient,url:'fixture',serviceKey:'service',anonKey:'anon',zip:zip(),uuid:()=>'fixed'})(new Request('https://example.test',{method:'POST',headers:{Authorization:'Bearer test-fixture'},body:JSON.stringify({route_key:'test',shipment_year:2026,voyage:'07'})}));
+ const run=()=>createCargoListHandler({createClient,url:'fixture',serviceKey:'service',anonKey:'anon',zip:zip(sourceParts),uuid:()=>'fixed'})(new Request('https://example.test',{method:'POST',headers:{Authorization:'Bearer test-fixture'},body:JSON.stringify({route_key:'test',shipment_year:2026,voyage:'07'})}));
  return {run,paths,stats:()=>({uploads,formReads,reads})};
 }
 test('normal download chooses exactly the selected voyage, and supports an empty operational intake form',async()=>{
@@ -110,6 +112,14 @@ test('partner without visible cargo cannot read the form, and a missing register
  const p=handlerHarness({role:'partner'});assert.equal((await p.run()).status,404);assert.equal(p.stats().formReads,0);
  const h=handlerHarness({rows,failed:true});assert.equal((await h.run()).status,500);assert.equal(h.stats().uploads,0);
  const base=handlerHarness({rows,voyagePath:null});assert.equal((await base.run()).status,200);assert.deepEqual(base.paths,['base.xlsx']);
+});
+test('a regional voyage workbook without an intake sheet falls back to its route form',async()=>{
+ const sourceParts=bytes=>{
+  const parts=source();if(dec.decode(bytes)==='voyage.xlsx')parts['xl/workbook.xml']=xml('<workbook><sheets><sheet name="Airline data" r:id="cargo"/></sheets></workbook>');
+  return parts;
+ };
+ const h=handlerHarness({rows,sourceParts}),res=await h.run();
+ assert.equal(res.status,200);assert.equal((await res.json()).layout_source,'base');assert.deepEqual(h.paths,['voyage.xlsx','base.xlsx']);
 });
 test('more than one thousand permitted records pass through the same export',async()=>{
  const many=Array.from({length:1001},(_,i)=>({id:i+1,box_number:'X'+(i+1),quantity:1}));

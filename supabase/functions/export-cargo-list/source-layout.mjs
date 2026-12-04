@@ -63,7 +63,10 @@ function readSource(bytes,zip) {
  if(!meta['xl/workbook.xml']||!meta['xl/_rels/workbook.xml.rels'])throw Error('입고 내역 엑셀 파일을 열 수 없습니다.');
  const wb=decoder.decode(meta['xl/workbook.xml']),rels=decoder.decode(meta['xl/_rels/workbook.xml.rels']);
  const sheets=[...elements(wb,'sheet')].map(m=>({name:attr(m[1],'name'),id:attr(m[1],'r:id')||decode(m[1].match(/\s[\w.-]+:id="([^"]+)"/)?.[1])}));
- const sheet=sheets.find(s=>['물품입고내역','입고내역','cargolist','receivinglist','inboundcargo','goodsreceived','ລາຍການຮັບສິນຄ້າ'].includes(nameKey(s.name)));
+ const intakeNames=['물품입고내역','화물입고내역','입고내역','입고목록','cargolist','receivinglist','inboundcargo','goodsreceived','ລາຍການຮັບສິນຄ້າ'];
+ const named=sheets.find(s=>intakeNames.includes(nameKey(s.name)));
+ const variants=sheets.filter(s=>intakeNames.some(n=>nameKey(s.name).startsWith(n)));
+ const sheet=named??(variants.length===1?variants[0]:null);
  if(!sheet)return null;
  const parts=new Map([...elements(rels,'Relationship')].filter(m=>attr(m[1],'TargetMode')!=='External').map(m=>[attr(m[1],'Id'),{type:attr(m[1],'Type').split('/').pop(),path:partPath(attr(m[1],'Target'))}]));
  const sheetPart=parts.get(sheet.id);if(sheetPart?.type!=='worksheet')throw Error('입고 내역 시트 연결을 찾을 수 없습니다.');
