@@ -1,6 +1,28 @@
-import {buildCargoWorkbook,cargoFields} from './workbook.mjs';
+import {buildCargoWorkbookResult,cargoFields} from './workbook.mjs';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Content-Type':'application/json'};
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers});
+async function loadForm(admin,routeKey,year,voyage){
+ const exact=await admin.from('shipment_excel_templates').select('storage_path').eq('route_key',routeKey).eq('shipment_year',year).eq('voyage',voyage).maybeSingle();
+ if(exact.error)throw exact.error;
+ const base=exact.data?null:await admin.from('shipment_excel_base_templates').select('storage_path').eq('route_key',routeKey).eq('active',true).maybeSingle();
+ if(base?.error)throw base.error;
+ const record=exact.data??base?.data;
+ if(!record)return {bytes:null,kind:'numbered'};
+ const path=String(record.storage_path??''),kind=exact.data?'voyage':'base';
+ if(path.startsWith('database://')){
+  const hash=path.slice('database://'.length);
+  if(!/^[a-f0-9]{64}$/.test(hash))throw Error('입고 양식 원본 식별자가 올바르지 않습니다.');
+  const {data,error}=await admin.from('shipment_excel_source_files').select('content_base64,byte_size').eq('sha256',hash).single();
+  if(error||!data)throw Error('등록된 입고 양식 원본을 읽을 수 없습니다.');
+  const bytes=Uint8Array.from(atob(data.content_base64),c=>c.charCodeAt(0));
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(bytes.length!==data.byte_size||digest!==hash)throw Error('입고 양식 원본 검증에 실패했습니다.');
+  return {bytes,kind};
+ }
+ const {data,error}=await admin.storage.from('shipment-excel-templates').download(path);
+ if(error||!data)throw Error('등록된 입고 양식 원본을 읽을 수 없습니다.');
+ return {bytes:new Uint8Array(await data.arrayBuffer()),kind};
+}
 export function createCargoListHandler({createClient,url,anonKey,serviceKey,zip,uuid=()=>crypto.randomUUID()}){
  return async req=>{
   if(req.method==='OPTIONS')return new Response('ok',{headers});
@@ -32,13 +54,15 @@ export function createCargoListHandler({createClient,url,anonKey,serviceKey,zip,
     rows.push(...(data||[]));if(!data?.length||data.length<1000)break;
     const next=data[data.length-1].id;if(next===lastId)throw Error('Cargo pagination did not advance');lastId=next;
    }
-   if(!rows.length)return json(404,{error:'선택 항차에 조회 가능한 화물이 없습니다.'});
+   if(!rows.length&&profile.role==='partner')return json(404,{error:'선택 항차에 조회 가능한 화물이 없습니다.'});
+   const form=await loadForm(admin,routeKey,year,voyage);
+   if(!rows.length&&form.kind!=='voyage')return json(404,{error:'선택 항차의 입고 원본 또는 조회 가능한 화물이 없습니다.'});
    const safe=v=>String(v).replace(/[^A-Za-z0-9_-]/g,'_');
    const fileName=`${safe(route.file_prefix||routeKey)}_${year}_V${safe(voyage)}_CARGO_LIST.xlsx`,path=`${routeKey}/${year}/V${safe(voyage)}/${uuid()}_${fileName}`;
-   const bytes=buildCargoWorkbook(rows,{route:route.display_name,year,voyage,language:body.language},zip);
+   const {bytes,layoutSource}=buildCargoWorkbookResult(rows,{route:route.display_name,year,voyage,language:body.language,layoutSource:form.kind,fullForm:profile.role!=='partner'},zip,form.bytes);
    const {error}=await admin.storage.from('shipment-excel-exports').upload(path,bytes,{contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',upsert:false});
    if(error)throw error;
-   return json(200,{ok:true,file_name:fileName,storage_path:path,shipment_count:rows.length});
+   return json(200,{ok:true,file_name:fileName,storage_path:path,shipment_count:rows.length,layout_source:layoutSource});
   }catch(error){return json(500,{error:error?.message||'Excel 다운로드 실패'});}
  };
 }
