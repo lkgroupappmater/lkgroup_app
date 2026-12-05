@@ -9,7 +9,7 @@ import * as autoMerge from './auto-merge.mjs';
 import {customerCodeJson} from './customer-code.mjs';
 const source=stripTypeScriptTypes(fs.readFileSync(new URL('./index.ts',import.meta.url),'utf8').replace(/^import .+;\n/gm,''),{mode:'transform'});
 const png=new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0,0]);
-function setup({role='admin',active=true,authenticated=true,data:initial={},ocr={waybills:[]},ocrFailure=false}={}){
+function setup({role='admin',active=true,authenticated=true,data:initial={},ocr={waybills:[]},barcodeNumbers=[],ocrFailure=false}={}){
  const data={domestic_parcels:[],profiles:[{id:'owner',role,approval_status:active?'approved':'pending'}],waybill_intake_batches:[],waybill_intake_files:[],unknown_cargo_photos:[],customer_registry:[],customer_registry_aliases:[],customer_registry_separation_names:[],local_delivery_profiles:[],customer_registry_sources:[],customer_registry_source_status:[],shipments:[],customer_registry_statement_mapping:[],...structuredClone(initial)};
  let handler,ocrCalls=0,ocrBody=null;const writes=[],rpcCalls=[],signed=[];
  function query(table){let filters=[],write=null,insert=null,count=false,window=null;
@@ -41,7 +41,7 @@ function setup({role='admin',active=true,authenticated=true,data:initial={},ocr=
    if(name==='customer_registry_resolve_source')return {data:true};
    assert.fail(name);
   }};
- vm.runInNewContext(source,{...validation,...registry,...autoMerge,customerCodeJson,createClient:()=>db,Deno:{env:{get:()=> 'configured'},serve:fn=>handler=fn},Request,Response,Date,crypto,Uint8Array,TextDecoder,AbortSignal,console,
+ vm.runInNewContext(source,{...validation,...registry,...autoMerge,customerCodeJson,decodeReceiptImage:()=>barcodeNumbers,createClient:()=>db,Deno:{env:{get:()=> 'configured'},serve:fn=>handler=fn},Request,Response,Date,crypto,Uint8Array,TextDecoder,AbortSignal,console,
   fetch:async(_url,options)=>{ocrCalls++;ocrBody=JSON.parse(options.body);return new Response(JSON.stringify({output:[{content:[{type:'output_text',text:JSON.stringify(ocr)}]}]}),{status:ocrFailure?503:200});}});
  return {data,writes,rpcCalls,signed,get ocrCalls(){return ocrCalls},get ocrBody(){return ocrBody},async call(body,token='valid'){
   const r=await handler(new Request('https://test.invalid',{method:'POST',headers:token?{Authorization:`Bearer ${token}`}:{},body:JSON.stringify(body)}));return {status:r.status,body:await r.json()};
@@ -196,4 +196,17 @@ test('cached Anousith scans discard internal IDs and explicit retry reads the im
  const api=setup({data,ocr:{waybills:[{carrier:'ANS',tracking_number:'8262697937809'}]}});
  const cached=await api.call({action:'scan',batch_id:'batch',file_id:'file'});assert.equal(cached.body.waybills.length,1);assert.equal(api.ocrCalls,0);
  const fresh=await api.call({action:'scan',batch_id:'batch',file_id:'file',force_rescan:true});assert.equal(fresh.body.waybills[0].tracking_number,'8262697937809');assert.equal(api.ocrCalls,1);assert.match(api.ocrBody.instructions,/RIGHT of the separator/);
+});
+
+test('scan and cached review retain a checksum-verified number without committing a parcel',async()=>{
+ const code='9000012345678',api=setup({data:ready,barcodeNumbers:[code],ocr:{waybills:[{carrier:'ANS',carrier_text:'Anousith Express',tracking_text:'',tracking_number:'',receiver_name:'Test receiver'}]}});
+ for(let i=0;i<2;i++){
+  const r=await api.call({action:'scan',batch_id:'batch',file_id:'file'});
+  assert.equal(r.status,200);assert.equal(r.body.waybills[0].tracking_number,code);assert.equal(r.body.waybills[0].receiver_name,'Test receiver');
+ }
+ assert.equal(api.ocrCalls,1);assert.equal(api.rpcCalls.length,0);
+ const offline=setup({data:ready,barcodeNumbers:[code],ocrFailure:true});
+ const retry=await offline.call({action:'scan',batch_id:'batch',file_id:'file'});
+ assert.equal(retry.status,200);assert.equal(retry.body.waybills[0].tracking_number,code);
+ assert.equal(retry.body.waybills[0].carrier,'');assert.equal(offline.rpcCalls.length,0);
 });

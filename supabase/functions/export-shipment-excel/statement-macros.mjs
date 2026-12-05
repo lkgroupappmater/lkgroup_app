@@ -3,6 +3,7 @@ import {optimizeStatementBatch} from './statement-batch.mjs';
 // MS-CFB / MS-OVBA edits preserve issued numbers, formulas and row-fit procedures.
 // Workbook presentation changes are limited to buttons, conditional fills and tabs.
 // Format references: Microsoft [MS-CFB] and [MS-OVBA] 2.3.4 / 2.4.1.
+import {optimizeStatementSave} from './statement-save.mjs';
 import {enhanceStatementFeatures} from './statement-features.mjs';
 import {renameStatementButtons} from './statement-button-labels.mjs';
 import {addStatementTabColors} from './statement-tab-colors.mjs';
@@ -165,7 +166,7 @@ const ascii=new TextEncoder();
 function indexOfBytes(bytes,needle,start=0){outer:for(let i=start;i<=bytes.length-needle.length;i++){for(let j=0;j<needle.length;j++)if(bytes[i+j]!==needle[j])continue outer;return i;}return -1;}
 export function upgradeStatementMacros(files){
  const original=files['xl/vbaProject.bin'];if(!original)return {present:false,changed:false};
- const c=readCompound(original),marker=ascii.encode('LK_CURRENT_VOYAGE_STATEMENTS_V2'),entry=ascii.encode('Public Sub CreateInvoiceSheets02To100()'),end=ascii.encode('End Sub');let changed=0,present=false,dirChanged=false,groupGuard=false,unsafeGroupRefresh=false;const eventSources=[];
+ const c=readCompound(original),marker=ascii.encode('LK_CURRENT_VOYAGE_STATEMENTS_V2'),entry=ascii.encode('Public Sub CreateInvoiceSheets02To100()'),end=ascii.encode('End Sub');let changed=0,present=false,dirChanged=false,groupGuard=false,unsafeGroupRefresh=false;const eventSources=[];let saveEvents=false,saveAccounts=false;
  const dirEntry=c.entries.find(e=>e.name==='dir'),dir=dirEntry?decompressVba(dirEntry.data):null;
  for(const e of c.entries){if(e.type!==2||['dir','_VBA_PROJECT','PROJECT','PROJECTwm'].includes(e.name)||e.name.startsWith('__SRP_'))continue;
   let src,offsetRecord=-1,offset=0;
@@ -175,7 +176,6 @@ export function upgradeStatementMacros(files){
   if(preserved){src=preserved;e.data=compressVba(src);if(offset){if(offsetRecord<0)throw Error('Missing header module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
   const enhanced=enhanceStatementFeatures(src,e.name);
   if(enhanced){src=enhanced;e.data=compressVba(src);if(offset){if(offsetRecord<0)throw Error('Missing feature module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
-  if(/Workbook_(SheetActivate|SheetChange|Open)/.test(new TextDecoder().decode(src)))eventSources.push({module:e.name,source:new TextDecoder('euc-kr').decode(src)});
   if(e.name==='ThisWorkbook'){
    const refresh=ascii.encode('Private Sub RefreshInvoice(ByVal Sh As Object)\r\n    On Error GoTo Failed\r\n');
    const at=indexOfBytes(src,refresh),guardMarker=ascii.encode('LK_GROUPED_SHEET_GUARD_V1');
@@ -199,22 +199,30 @@ export function upgradeStatementMacros(files){
     }
    }
   }
+  if(e.name==='ThisWorkbook'){
+   const fast=optimizeStatementSave(src,true);
+   if(fast){src=fast;e.data=compressVba(src);if(offset){if(offsetRecord<0)throw Error('Missing event module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
+   saveEvents=indexOfBytes(src,ascii.encode('LK_SAVE_EVENTS_V1'))>=0;
+  }
+  if(/Workbook_(SheetActivate|SheetChange|Open)/.test(new TextDecoder().decode(src)))eventSources.push({module:e.name,source:new TextDecoder('euc-kr').decode(src)});
   if(indexOfBytes(src,marker)>=0){
    present=true;const tabbed=addStatementTabColors(src),special=addSpecialStatements(tabbed||src),defaults=addStatementDefaultTabs(special||tabbed||src);
    const batch=optimizeStatementBatch(defaults||special||tabbed||src);
-   if(tabbed||special||defaults||batch){e.data=compressVba(batch||defaults||special||tabbed);if(offset){if(offsetRecord<0)throw Error('Missing delivery-tab module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
+   const value=batch||defaults||special||tabbed||src,fast=optimizeStatementSave(value,false);
+   saveAccounts=indexOfBytes(fast||value,ascii.encode('LK_SAVE_ACCOUNT_V1'))>=0;
+   if(tabbed||special||defaults||batch||fast){e.data=compressVba(fast||value);if(offset){if(offsetRecord<0)throw Error('Missing delivery-tab module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
    continue;
   }
   const start=indexOfBytes(src,entry);if(start<0)continue;present=true;let finish=indexOfBytes(src,end,start);if(finish<0)throw Error('Invoice generator is incomplete');
   const old=new TextDecoder('windows-1252').decode(src.subarray(start,finish));
   if(old.includes('LK_CURRENT_VOYAGE_STATEMENTS_V1')){const next=indexOfBytes(src,ascii.encode('Public Sub CreateCurrentVoyageInvoiceSheets()'),finish);if(next<0)throw Error('Current-voyage generator is incomplete');finish=indexOfBytes(src,end,next);if(finish<0)throw Error('Current-voyage generator is incomplete');}
   else if(!/For i = 2 To 100\b/.test(old))throw Error('Invoice generator has another revision; review before updating');
-  const generated=join([src.subarray(0,start),ascii.encode(GENERATOR),src.subarray(finish+end.length)]),tabbed=addStatementTabColors(generated)||generated,special=addSpecialStatements(tabbed)||tabbed,defaults=addStatementDefaultTabs(special)||special,next=optimizeStatementBatch(defaults)||defaults;e.data=compressVba(next);const roundtrip=decompressVba(e.data);if(indexOfBytes(roundtrip,marker)<0)throw Error('VBA roundtrip failed');if(offset){if(offsetRecord<0)throw Error('Missing VBA module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;
+  const generated=join([src.subarray(0,start),ascii.encode(GENERATOR),src.subarray(finish+end.length)]),tabbed=addStatementTabColors(generated)||generated,special=addSpecialStatements(tabbed)||tabbed,defaults=addStatementDefaultTabs(special)||special,batched=optimizeStatementBatch(defaults)||defaults,next=optimizeStatementSave(batched,false)||batched;saveAccounts=indexOfBytes(next,ascii.encode('LK_SAVE_ACCOUNT_V1'))>=0;e.data=compressVba(next);const roundtrip=decompressVba(e.data);if(indexOfBytes(roundtrip,marker)<0)throw Error('VBA roundtrip failed');if(offset){if(offsetRecord<0)throw Error('Missing VBA module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;
  }
  if(!present){if(Object.entries(files).some(([p,b])=>/\.(xml|vml)$/.test(p)&&/CreateInvoiceSheets02To100/.test(new TextDecoder().decode(b))))throw Error('Invoice macro source needs review');return {present:false,changed:false};}
  if(changed){if(dirChanged)dirEntry.data=compressVba(dir);const cache=c.entries.find(e=>e.name==='_VBA_PROJECT');if(cache)cache.data=new Uint8Array([0xcc,0x61,0xff,0xff,0,3,0]);for(const e of c.entries)if(e.name.startsWith('__SRP_'))e.data=new Uint8Array();files['xl/vbaProject.bin']=writeCompound(c);}
  const {buttons}=renameStatementButtons(files);
  const specialButtons=addSpecialStatementButtons(files),buttonLayouts=fitStatementButtons(files),taxColors=applyTaxStatementColors(files);
- return {present:true,changed:!!(changed||buttons||specialButtons||buttonLayouts||taxColors),modules:changed,buttons,special_buttons:specialButtons,button_layout_parts:buttonLayouts,tax_color_parts:taxColors,grouped_sheet_guard:groupGuard,unguarded_group_refresh_found:unsafeGroupRefresh,workbook_events:eventSources,version:'statements-preserve-template-headers-v8'};
+ return {present:true,changed:!!(changed||buttons||specialButtons||buttonLayouts||taxColors),modules:changed,save_refresh_optimized:saveEvents&&saveAccounts,buttons,special_buttons:specialButtons,button_layout_parts:buttonLayouts,tax_color_parts:taxColors,grouped_sheet_guard:groupGuard,unguarded_group_refresh_found:unsafeGroupRefresh,workbook_events:eventSources,version:'statements-targeted-save-v9'};
 }
 

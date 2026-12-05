@@ -9,7 +9,7 @@ test('VBA compression covers chunk boundaries and overlapping copies',()=>{for(c
 test('generator, account refresh and isolation preserve the row-fitting calculation and other buttons',()=>{
  const files={'xl/vbaProject.bin':bytes('statement-vba.bin'),'xl/drawings/button.vml':bytes('statement-buttons.vml'),'xl/worksheets/sheet1.xml':new TextEncoder().encode('<sheet>untouched formulas and numbers</sheet>')};
  const before=readCompound(files['xl/vbaProject.bin']),sheet=files['xl/worksheets/sheet1.xml'],oldButtons=text.decode(files['xl/drawings/button.vml']);
- const result=upgradeStatementMacros(files);assert.ok(result.modules>=2);assert.equal(result.grouped_sheet_guard,true);assert.equal(result.unguarded_group_refresh_found,true);assert.equal(result.buttons,1);assert.equal(files['xl/worksheets/sheet1.xml'],sheet);
+ const result=upgradeStatementMacros(files);assert.equal(result.save_refresh_optimized,true);assert.ok(result.modules>=2);assert.equal(result.grouped_sheet_guard,true);assert.equal(result.unguarded_group_refresh_found,true);assert.equal(result.buttons,1);assert.equal(files['xl/worksheets/sheet1.xml'],sheet);
  const after=readCompound(files['xl/vbaProject.bin']);
  for(const e of before.entries.filter(e=>e.type===2&&!['Module1','ThisWorkbook','_VBA_PROJECT'].includes(e.name)))assert.deepEqual(after.entries.find(n=>n.name===e.name).data,e.data,e.name);
  const oldCode=text.decode(decompressVba(before.entries.find(e=>e.name==='Module1').data)),newCode=text.decode(decompressVba(after.entries.find(e=>e.name==='Module1').data));
@@ -40,9 +40,28 @@ test('current account-refresh events skip grouped tabs without changing their ac
  const result=upgradeStatementMacros(files);assert.equal(result.grouped_sheet_guard,true);
  const after=new TextDecoder().decode(decompressVba(readCompound(files['xl/vbaProject.bin']).entries.find(e=>e.name==='ThisWorkbook').data));
  assert.equal((after.match(/SelectedSheets.Count > 1 Then Exit Sub/g)||[]).length,2);
- for(const name of ['Workbook_SheetCalculate','Workbook_SheetActivate']){
-  const procedure=s=>s.match(new RegExp('Private Sub '+name+'\\b[\\s\\S]*?End Sub'))[0];
-  assert.equal(procedure(after).replace(/    ' LK_GROUPED_SHEET_GUARD_V1[^\r]*\r\n(?:[^\r]*\r\n){3}/g,'').replace(/    If TypeOf Sh Is Worksheet Then LKRefreshInvoiceAccount Sh\r\n/g,''),procedure(source));
- }
+ const event=name=>after.match(new RegExp('Private Sub '+name+'\\b[\\s\\S]*?End Sub'))[0];
+ assert.match(event('Workbook_SheetCalculate'),/LKRefreshInvoiceAccount Sh, False/);
+ assert.match(event('Workbook_SheetActivate'),/LKRefreshInvoiceAccount Sh/);
+ assert.doesNotMatch(after,/Then RefreshKrwAccount Sh|Sh\.Calculate/);
+ assert.equal(upgradeStatementMacros(files).changed,false);
+});
+
+test('saving or recalculating a linked account never recalculates all open books',()=>{
+ const project=readCompound(bytes('statement-vba.bin'));
+ const wb=project.entries.find(e=>e.name==='ThisWorkbook');
+ wb.data=compressVba(new TextEncoder().encode(['Attribute VB_Name = "ThisWorkbook"',
+   'Private Sub Workbook_BeforeSave(ByVal SaveAsUI As Boolean, Cancel As Boolean)',
+   '    CheckHeaderFonts','    Application.Calculate','    RefreshAllKrwAccounts','    AuditSave Cancel','End Sub',''].join('\r\n')));
+ const files={'xl/vbaProject.bin':writeCompound(project)};
+ assert.equal(upgradeStatementMacros(files).save_refresh_optimized,true);
+ const modules=readCompound(files['xl/vbaProject.bin']).entries;
+ const procedure=(module,name)=>text.decode(decompressVba(modules.find(e=>e.name===module).data)).match(new RegExp('(?:Private|Public) Sub '+name+'\\b[\\s\\S]*?End Sub'))[0];
+ const save=procedure('ThisWorkbook','Workbook_BeforeSave'), account=procedure('Module1','LKRefreshInvoiceAccount');
+ assert.doesNotMatch(save,/Application.Calculate|RefreshAllKrwAccounts/);
+ assert.match(save,/LKRefreshAllInvoiceAccounts/);assert.match(save,/AuditSave Cancel/);
+ assert.doesNotMatch(account,/\bs\.Calculate|\.Size = 44/);
+ assert.match(account,/If recalcAccount Then s\.Range\("W14"\)\.Calculate/);
+ assert.match(account,/Not LKAccountLinked[^\n]*Then[\s\S]+?\.Size = fontSize[\s\S]+?VerticalAlignment = verticalAlign\s+End If/);
  assert.equal(upgradeStatementMacros(files).changed,false);
 });

@@ -1,0 +1,22 @@
+// Keep decoded pixels within the Edge memory budget. Unsupported images still
+// go through the existing high-detail OCR path.
+import { BitArray, Code128Reader } from 'npm:@zxing/library@0.21.3';
+import jpeg from 'npm:jpeg-js@0.4.4';
+import png from 'npm:pngjs@7.0.0';
+import { Buffer } from 'node:buffer';
+import { readReceiptNumbers } from './receipt-barcode.mjs';
+
+export function decodeReceiptImage(bytes:Uint8Array) {
+  try {
+    let image;
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes.length >= 33) {
+      const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const width = header.getUint32(16), height = header.getUint32(20);
+      if (!width || !height || width * height > 5_000_000) return [];
+      image = png.PNG.sync.read(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    } else if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+      image = jpeg.decode(bytes, {useTArray:true, maxResolutionInMP:5, maxMemoryUsageInMB:80});
+    } else return [];
+    return readReceiptNumbers(image, {BitArray, Code128Reader});
+  } catch { return []; }
+}

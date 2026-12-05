@@ -21,7 +21,62 @@ export function imageMime(bytes) {
   if (String.fromCharCode(...bytes.slice(0,4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8,12)) === 'WEBP') return 'image/webp';
   throw Error('INVALID_IMAGE');
 }
-export function normalizeDrafts(data) {
+function captionNumber(carrier, text) {
+  // Keep token boundaries so a phone, branch ID, partial number or longer
+  // identifier cannot turn into a waybill through a substring match.
+  const compact = text.toUpperCase().replace(/[ \t\u00a0]+/g, ' ').trim();
+  let matches;
+  if (carrier === 'ANS') {
+    const right = /[|｜]\s*((?:\d[ \t]*){13})(?![ \t]*\d|[A-Z])/.exec(compact);
+    if (right) return right[1].replace(/\s/g,'');
+    matches = compact.match(/(?:^|[^A-Z0-9])((?:\d[ \t]*){13})(?![ \t]*\d|[A-Z])/g);
+  } else if (carrier === 'HAL') {
+    matches = compact.match(/(?:^|[^A-Z0-9])V[ \t]*T[ \t]*E[ \t-]*(?:\d[ \t]*){11}(?![ \t]*\d|[A-Z])/g);
+  }
+  const numbers = [...new Set((matches || []).map(x => x.replace(/[^A-Z0-9]/g,'')))];
+  return numbers.length === 1 ? numbers[0] : '';
+}
+
+function applyDecodedNumbers(drafts, decoded) {
+  // Associate a physical barcode only with an exact transcription in a group
+  // photo. For an incomplete single label, require one compatible payload.
+  if (!drafts.length) {
+    for (const value of decoded.filter(n => /^(?:\d{13}|VTE\d{11})$/.test(n))) {
+      drafts.push({carrier:'', tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
+        note:'Barcode read. Check the courier and recipient on the original receipt before saving.'});
+    }
+    return;
+  }
+  for (const d of drafts) {
+    const pattern = d.carrier === 'ANS' ? /^\d{13}$/ : d.carrier === 'HAL' ? /^VTE\d{11}$/ : null;
+    if (!pattern) {
+      if (!d.carrier && !d.tracking_number && drafts.length===1 && decoded.length===1) {
+        d.tracking_number=decoded[0];d.decoded_barcode=decoded[0];
+      }
+      continue;
+    }
+    const candidates = decoded.filter(n => pattern.test(n));
+    const printed = captionNumber(d.carrier,d.tracking_text || '');
+    let value = candidates.find(n => n === printed || n === d.tracking_number);
+    if (!value && drafts.length === 1 && candidates.length === 1) {
+      const other = printed || d.tracking_number, candidate = candidates[0];
+      if (pattern.test(other) && [...candidate].filter((c,i)=>c!==other[i]).length > 1) {
+        d.tracking_number = '';
+        d.barcode_conflict = true;
+        d.note = 'Barcode and printed caption disagree (' + candidate + ' / ' + other + '). Check the original photo.';
+      } else value = candidate;
+    }
+    if (value) {
+      d.tracking_number = value;
+      d.decoded_barcode = value;
+      if (/could not be confirmed|13-digit Anousith|unreadable|unclear|미인식/i.test(d.note)) {
+        d.note = 'Tracking number read from the barcode. Check the other fields against the photo.';
+      }
+    }
+  }
+}
+
+export function normalizeDrafts(data, decoded = [], cached = false) {
   if (!data || !Array.isArray(data.waybills) || data.waybills.length > MAX_FILES) throw Error('OCR_FAILED');
   const drafts = data.waybills.map(w => ({
     tracking_number: String(w.tracking_number ?? '').replace(/\s/g, '').toUpperCase().slice(0,40),
@@ -29,6 +84,8 @@ export function normalizeDrafts(data) {
     receiver_name: String(w.receiver_name ?? '').trim().slice(0,160),
     receiver_phone: String(w.receiver_phone ?? '').trim().slice(0,40),
     note: String(w.note ?? '').trim().slice(0,240),
+    ...(cached && w.barcode_conflict===true ? {barcode_conflict:true} : {}),
+    ...(cached && typeof w.decoded_barcode==='string' ? {decoded_barcode:w.decoded_barcode} : {}),
     ...(Object.hasOwn(w,'carrier_text')?{carrier_text:String(w.carrier_text??'').trim().slice(0,160)}:{}),
     ...(Object.hasOwn(w,'tracking_text')?{tracking_text:String(w.tracking_text??'').trim().slice(0,160)}:{}),
   }));
@@ -37,26 +94,32 @@ export function normalizeDrafts(data) {
     // Do not infer a courier from an unbranded 13-digit number.
     if(Object.hasOwn(d,'carrier_text')){
       const brand=d.carrier_text.toUpperCase();
-      const brands=[['ANS',/\bANOUSITH\b|\bAN[ZS]\b/],['LAOPOST',/\bLAO\s*POST\b|\bPOST[\s-]*X\b/],['HAL',/\bHOUNG\s*ALOUN\b|\bHAL\b/],['MIXAY',/\bMIXAY\b/],['JT',/\bJ\s*&\s*T\b|\bJ\s*AND\s*T\b/]].filter(([,pattern])=>pattern.test(brand));
+      const brands=[['ANS',/\bANOUSITH\b|\bAN[ZS]\b|ອານຸສິດ/],['LAOPOST',/\bLAO\s*POST\b|\bPOST[\s-]*X\b/],['HAL',/\bHOUNG\s*ALOUN\b|\bHAL\b|ຮຸ່ງອາລຸນ/],['MIXAY',/\bMIXAY\b/],['JT',/\bJ\s*&\s*T\b|\bJ\s*AND\s*T\b/]].filter(([,pattern])=>pattern.test(brand));
       const evidence=brands.length===1?brands[0][0]:'';
       if(d.carrier!==evidence)d.note='Carrier checked against the printed brand. '+d.note;
       d.carrier=evidence;
       if(!evidence)d.note='Carrier logo/name is unclear. Select the carrier after checking the photo. '+d.note;
     }
     if(/(?:included|copied|taken|provided).{0,70}(?:instruction|example)|per (?:developer )?instruction|not actually visible/i.test(d.note)){
-      d.tracking_number='';d.note='Tracking number was not grounded in the image. Read the original label again.';
+      d.tracking_number='';
+      if(Object.hasOwn(d,'tracking_text'))d.tracking_text='';
+      d.note='Tracking number was not grounded in the image. Read the original label again.';
     }
     if(Object.hasOwn(d,'tracking_text')){
       const printed=d.tracking_text.replace(/\s/g,'').toUpperCase();
-      const right=d.carrier==='ANS'?/^\d+[|｜](\d{13})$/.exec(printed):null;
-      if(right)d.tracking_number=right[1];
+      const caption=captionNumber(d.carrier,d.tracking_text);
+      if(caption)d.tracking_number=caption;
+      else if(d.carrier==='HAL' && /^(?:HL\d{2}[- ]|\d{3,4}[A-Z]{3}$|020\d{8}$)/.test(d.tracking_number))d.tracking_number='';
       else if(d.tracking_number&&!printed.split(/[|｜]/).includes(d.tracking_number)){
         d.tracking_number='';d.note='The complete tracking number could not be confirmed from the printed barcode caption.';
       }
     }
+    if(d.barcode_conflict)d.tracking_number='';
+    else if(cached && d.decoded_barcode)applyDecodedNumbers([d],[d.decoded_barcode]);
     d.note=d.note.slice(0,240);
   }
-  // Anousith labels show account | full tracking, plus a large six-digit suffix.
+  applyDecodedNumbers(drafts,[...new Set(decoded)]);
+  // Legacy Anousith labels show account | full tracking, plus a large six-digit suffix.
   for(const d of drafts) if(d.carrier==='ANS'){
     const split=/^\d+[|｜]([0-9]{13})$/.exec(d.tracking_number);
     if(split)d.tracking_number=split[1];
@@ -68,10 +131,10 @@ export function normalizeDrafts(data) {
     (/^\d{7}$/.test(d.tracking_number)&&/internal|account|secondary|short number under barcode/i.test(d.note))
   ))).map(d=>{
     if(d.carrier==='ANS'&&!/^\d{13}$/.test(d.tracking_number)){
-      d.tracking_number='';d.note='Read the complete 13-digit Anousith number to the right of | below the barcode. The left account number and large six-digit suffix are not waybills.';
+      d.tracking_number='';if(!d.barcode_conflict)d.note='Read the complete 13-digit Anousith number below the barcode or beside the bill-number label. The left account number and large six-digit suffix are not waybills.';
     }
     return d;
-  }).filter(d=>{if(d.carrier!=='ANS'||!d.tracking_number)return true;const key=d.carrier+':'+d.tracking_number;if(seen.has(key))return false;seen.add(key);return true;});
+  }).filter(d=>{if(!(d.carrier==='ANS'&&d.tracking_number||d.carrier==='HAL'&&/^VTE\d{11}$/.test(d.tracking_number)))return true;const key=d.carrier+':'+d.tracking_number;if(seen.has(key))return false;seen.add(key);return true;});
 }
 export function validateReviewed(entries, files) {
   if (!Array.isArray(entries) || !entries.length || entries.length > MAX_FILES) throw Error('INVALID_BATCH');

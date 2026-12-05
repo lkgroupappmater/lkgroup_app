@@ -38,3 +38,28 @@ test('ungrounded instruction example and number absent from printed caption requ
  const [old]=normalizeDrafts({waybills:[{carrier:'ANS',tracking_number:'8262697813144',note:'If this number is not actually visible in image, please verify — included per developer instruction example.'}]});assert.equal(old.tracking_number,'');
  const [fresh]=normalizeDrafts({waybills:[{carrier:'LAOPOST',carrier_text:'LAO POST',tracking_number:'8262697813144',tracking_text:'8262698692960'}]});assert.equal(fresh.tracking_number,'');
 });
+
+test('electronic Lao bill labels and repeated thermal captions yield complete grounded numbers',()=>{
+ const ans='9000012345678',hal='VTE11122233344';
+ const row=(carrier,tracking_text,tracking_number='')=>({carrier,carrier_text:carrier,tracking_text,tracking_number});
+ assert.equal(normalizeDrafts({waybills:[row('ANS','ເລກບິນ '+ans)]})[0].tracking_number,ans);
+ assert.equal(normalizeDrafts({waybills:[row('ANS','ເລກບິນ '+ans+'99')]})[0].tracking_number,'');
+ const repeated=normalizeDrafts({waybills:[row('HAL','VTE 11122233344'),row('HAL',hal)]});
+ assert.equal(repeated.length,1);assert.equal(repeated[0].tracking_number,hal);
+ assert.equal(normalizeDrafts({waybills:[row('HAL','HL09-02-0123','HL09-02-0123')]})[0].tracking_number,'');
+ assert.equal(normalizeDrafts({waybills:[row('HAL',hal+'X')]})[0].tracking_number,'');
+ const copied={...row('ANS',ans,ans),note:'number not actually visible'};
+ assert.equal(normalizeDrafts({waybills:[copied]})[0].tracking_number,'');
+ assert.equal(normalizeDrafts({waybills:[copied]},[ans])[0].tracking_number,ans);
+ const recovered=normalizeDrafts({waybills:[row('ANS','unreadable')]},[ans]);
+ assert.equal(recovered[0].tracking_number,ans);
+ assert.equal(normalizeDrafts({waybills:recovered},[],true)[0].tracking_number,ans);
+ const unrelated=normalizeDrafts({waybills:[row('ANS','9000098765432')]},[ans]);
+ assert.equal(unrelated[0].tracking_number,'');assert.match(unrelated[0].note,/disagree/);
+ assert.equal(normalizeDrafts({waybills:unrelated},[],true)[0].tracking_number,'');
+ const group=normalizeDrafts({waybills:[row('ANS','unreadable'),row('HAL',hal)]},[ans,hal]);
+ assert.deepEqual(group.map(d=>d.tracking_number),['',hal]);
+ assert.equal(normalizeDrafts({waybills:[row('ANS','unreadable')]},[ans,'9000098765432'])[0].tracking_number,'');
+ const unbranded=normalizeDrafts({waybills:[]},[ans])[0];
+ assert.equal(unbranded.carrier,'');assert.equal(unbranded.tracking_number,ans);
+});
