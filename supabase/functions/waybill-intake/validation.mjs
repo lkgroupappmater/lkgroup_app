@@ -27,11 +27,11 @@ function captionNumber(carrier, text) {
   const compact = text.toUpperCase().replace(/[ \t\u00a0]+/g, ' ').trim();
   let matches;
   if (carrier === 'ANS') {
-    const right = /[|｜]\s*((?:\d[ \t]*){13})(?![ \t]*\d)/.exec(compact);
+    const right = /[|｜]\s*((?:\d[ \t]*){13})(?![ \t]*\d|[A-Z])/.exec(compact);
     if (right) return right[1].replace(/\s/g,'');
-    matches = compact.match(/(?:^|[^A-Z0-9])((?:\d[ \t]*){13})(?![ \t]*\d)/g);
+    matches = compact.match(/(?:^|[^A-Z0-9])((?:\d[ \t]*){13})(?![ \t]*\d|[A-Z])/g);
   } else if (carrier === 'HAL') {
-    matches = compact.match(/(?:^|[^A-Z0-9])V[ \t]*T[ \t]*E[ \t-]*(?:\d[ \t]*){11}(?![ \t]*\d)/g);
+    matches = compact.match(/(?:^|[^A-Z0-9])V[ \t]*T[ \t]*E[ \t-]*(?:\d[ \t]*){11}(?![ \t]*\d|[A-Z])/g);
   }
   const numbers = [...new Set((matches || []).map(x => x.replace(/[^A-Z0-9]/g,'')))];
   return numbers.length === 1 ? numbers[0] : '';
@@ -101,7 +101,9 @@ export function normalizeDrafts(data, decoded = [], cached = false) {
       if(!evidence)d.note='Carrier logo/name is unclear. Select the carrier after checking the photo. '+d.note;
     }
     if(/(?:included|copied|taken|provided).{0,70}(?:instruction|example)|per (?:developer )?instruction|not actually visible/i.test(d.note)){
-      d.tracking_number='';d.note='Tracking number was not grounded in the image. Read the original label again.';
+      d.tracking_number='';
+      if(Object.hasOwn(d,'tracking_text'))d.tracking_text='';
+      d.note='Tracking number was not grounded in the image. Read the original label again.';
     }
     if(Object.hasOwn(d,'tracking_text')){
       const printed=d.tracking_text.replace(/\s/g,'').toUpperCase();

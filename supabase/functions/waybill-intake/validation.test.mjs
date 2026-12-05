@@ -47,6 +47,10 @@ test('electronic Lao bill labels and repeated thermal captions yield complete gr
  const repeated=normalizeDrafts({waybills:[row('HAL','VTE 11122233344'),row('HAL',hal)]});
  assert.equal(repeated.length,1);assert.equal(repeated[0].tracking_number,hal);
  assert.equal(normalizeDrafts({waybills:[row('HAL','HL09-02-0123','HL09-02-0123')]})[0].tracking_number,'');
+ assert.equal(normalizeDrafts({waybills:[row('HAL',hal+'X')]})[0].tracking_number,'');
+ const copied={...row('ANS',ans,ans),note:'number not actually visible'};
+ assert.equal(normalizeDrafts({waybills:[copied]})[0].tracking_number,'');
+ assert.equal(normalizeDrafts({waybills:[copied]},[ans])[0].tracking_number,ans);
  const recovered=normalizeDrafts({waybills:[row('ANS','unreadable')]},[ans]);
  assert.equal(recovered[0].tracking_number,ans);
  assert.equal(normalizeDrafts({waybills:recovered},[],true)[0].tracking_number,ans);
