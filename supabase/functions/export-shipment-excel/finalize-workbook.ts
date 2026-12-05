@@ -13,5 +13,5 @@ export function finalizeWorkbook(files:Record<string,Uint8Array>){
  const macro=upgradeStatementMacros(files);
  const compact=compactWorkbook(files);
  const templateStyles={...finishTemplateStyleGuard(files),capture_stage:prepared.captureStage};
- return {...integrity,base_compaction:{...compact,bulk_indexed:macro.present||false},template_styles:templateStyles,calculation_chain_reset:prepared.calculationChain,package_integrity:validateWorkbookPackage(files)};
+ return {...integrity,base_compaction:{...compact,bulk_indexed:macro.present||false,save_refresh_optimized:macro.save_refresh_optimized||false},template_styles:templateStyles,calculation_chain_reset:prepared.calculationChain,package_integrity:validateWorkbookPackage(files)};
 }
