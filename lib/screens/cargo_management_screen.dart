@@ -1,3 +1,4 @@
+import '../services/statement_service.dart';
 import '../core/cargo_number_input.dart';
 import '../core/cargo_entry_text.dart';
 import '../core/shipment_customer_prefill.dart';
@@ -5,7 +6,6 @@ import '../widgets/delivery_note_highlight.dart';
 import '../core/measurement_input.dart';
 import '../widgets/measurement_warning.dart';
 import '../core/receipt_delivery_cost.dart';
-import '../services/customer_benefit_service.dart';
 import '../widgets/auto_refresh_state.dart';
 import 'package:flutter/material.dart';
 import '../core/waybill_intake_text.dart';
@@ -2237,15 +2237,19 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
       return;
     }
 
-    final inland = await CustomerBenefitService.instance.inlandRuleForRows(
-      route,
-      rows,
+    final feeKinds = <Map<String, dynamic>, String>{};
+    await StatementService.instance.deliveryForReceipt(route: route, year: year, voyage: voyage,
+        receiptNumber: receipt, rows: rows, feeKinds: feeKinds);
+    var items = await ReceiptExtraCostService.instance.list(
+      route: route,
+      year: year,
+      voyage: voyage,
+      receiptNumber: receipt,
     );
-    final prepaidType = ReceiptDeliveryCost.prepaidType(
-      rows,
-      profileType: inland?.deliveryType,
-      profilePrepaid: inland?.isPrepaid ?? false,
-    );
+    if (!mounted) return;
+    final types = ReceiptDeliveryCost.typesForRows(rows, feeKinds);
+    final prepaidType = types.where((t) => !items.any((item) => ReceiptDeliveryCost.typeOf(item) == t)).firstOrNull
+        ?? types.firstOrNull;
     final name = TextEditingController(
       text: ReceiptDeliveryCost.name(prepaidType),
     );
@@ -2254,13 +2258,6 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
     String? deliveryType = prepaidType;
     var saving = false;
     var discountApplies = false;
-    var items = await ReceiptExtraCostService.instance.list(
-      route: route,
-      year: year,
-      voyage: voyage,
-      receiptNumber: receipt,
-    );
-    if (!mounted) return;
     for (final item in items) {
       if (prepaidType != null &&
           ReceiptDeliveryCost.typeOf(item) == prepaidType) {

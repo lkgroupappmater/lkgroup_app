@@ -14,6 +14,7 @@ class StatementService {
     required String voyage,
     required String receiptNumber,
     required List<Map<String, dynamic>> rows,
+    Map<Map<String, dynamic>, String>? feeKinds,
   }) async {
     if (!SupabaseConfig.isConfigured || rows.isEmpty) return null;
     final raw = await SupabaseService.client.rpc(
@@ -33,6 +34,7 @@ class StatementService {
     final appearance = Map<String, dynamic>.from(
       context['appearance'] as Map? ?? const {},
     );
+    LocalDeliveryRule? firstRule;
     for (final row in rows) {
       for (final match in matches) {
         if (match['id'] == null ||
@@ -43,14 +45,15 @@ class StatementService {
               '${profile['id']}' != '${match['id']}') continue;
           final rule = LocalDeliveryRule.fromMap(profile);
           final category = rule.deliveryType + (rule.isPrepaid ? '_prepaid' : '');
-          return LocalDeliveryRule.fromMap({
+          if (feeKinds != null) feeKinds[row] = category;
+          firstRule ??= LocalDeliveryRule.fromMap({
             ...profile,
             'display_color': appearance[category],
           });
         }
       }
     }
-    return null;
+    return firstRule;
   }
 
   Future<String?> arrivalDate({

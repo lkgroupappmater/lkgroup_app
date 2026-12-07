@@ -300,6 +300,14 @@ class ExcelImportService {
     }
 
     await _importIdentityControls(workbook, routeKey, routeLabel, year, voyage);
+    if (SupabaseConfig.isConfigured && voyage != '00') {
+      final fees = prepaidDeliveryCosts(workbook);
+      if (fees.isNotEmpty) {
+        await SupabaseService.client.rpc('import_excel_prepaid_delivery_costs', params: {
+          'p_route_key': routeKey, 'p_year': year, 'p_voyage': voyage, 'p_rows': fees,
+        });
+      }
+    }
     onProgress?.call(0.86, '최종 규칙 반영 완료 · 원본 Excel 보관 중');
 
     if (SupabaseConfig.isConfigured) {
@@ -334,6 +342,38 @@ class ExcelImportService {
           ? '원본 Excel 템플릿은 안전하게 저장했습니다. 현재 1차 자동 화물 동기화는 "물품 입고 내역" 시트가 있는 파일부터 지원합니다.'
           : synchronize ? '신규 화물을 추가하고 수정·삭제·복원은 변경·정정 승인에 등록했습니다. 명세서 번호를 포함한 기존 화물은 승인 후 반영됩니다.' : '신규 화물 추가 및 기존 화물 변경 승인 요청을 반영했습니다.',
     );
+  }
+
+  static List<Map<String, dynamic>> prepaidDeliveryCosts(Map<String, List<List<String>>> book) {
+    final rows = book['기타 비용 추가 입력'] ?? book['배송비 입력'] ?? const <List<String>>[];
+    final fees = <Map<String, dynamic>>[];
+    for (final row in rows) {
+      String cell(int col) => col < row.length ? row[col].trim() : '';
+      final receipt = cell(0), raw = cell(3);
+      if (receipt.isEmpty || raw.isEmpty) continue;
+      var type = cell(13);
+      if (type != 'province' && type != 'city') {
+        final note = cell(1).toLowerCase().replaceAll(RegExp(r'[\s_\-()（）:：]+'), '');
+        final name = cell(2).replaceAll(RegExp(r'\s'), '');
+        if (!RegExp(r'선결제|선결재|선불|prepaid|payinadvance').hasMatch(note)) continue;
+        if (RegExp(r'^지방배송(비용|비|운임)?$').hasMatch(name)) {
+          type = 'province';
+        } else if (RegExp(r'^시내배송(비용|비|운임)?$').hasMatch(name)) {
+          type = 'city';
+        } else {
+          continue;
+        }
+      }
+      final amount = double.tryParse(raw);
+      if (amount == null || !amount.isFinite || amount < 0) {
+        throw FormatException('배송비 금액을 확인해 주세요. $receipt');
+      }
+      fees.add({'receipt_number': receipt, 'delivery_type': type,
+        'cost_name': cell(2).isNotEmpty ? cell(2) : (type == 'province' ? '지방배송' : '시내배송'),
+        'amount_usd': amount, 'discount_applies': cell(4) == '적용',
+        'source_updated_at': cell(14).isEmpty ? null : cell(14)});
+    }
+    return fees;
   }
 
   Map<String, List<List<String>>> _readRawWorkbook(Uint8List bytes) {

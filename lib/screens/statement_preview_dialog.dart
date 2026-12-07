@@ -140,12 +140,13 @@ class _StatementPreviewDialogState extends State<StatementPreviewDialog> {
         throw StateError('명세서에 표시할 화물 데이터가 없습니다.');
       }
       final freight = await FreightService.instance.calculate(rows);
+      final feeKinds = <Map<String, dynamic>, String>{};
       final inland = await StatementService.instance.deliveryForReceipt(
         route: widget.routeLabel,
         year: widget.year,
         voyage: widget.voyage,
         receiptNumber: widget.receiptNumber,
-        rows: rows,
+        rows: rows, feeKinds: feeKinds,
       );
       final extraCosts = await ReceiptExtraCostService.instance.list(
         route: widget.routeLabel,
@@ -167,14 +168,7 @@ class _StatementPreviewDialogState extends State<StatementPreviewDialog> {
         _inlandDeliveryText = inland?.toStatementText() ?? '';
         _inlandDeliveryColor = inland == null ? null : DocumentDeliveryStyle.fromProfile(
           inland.deliveryType, prepaid: inland.isPrepaid, displayColor: inland.displayColor);
-        _extraCosts = ReceiptDeliveryCost.forStatement(
-          extraCosts,
-          ReceiptDeliveryCost.prepaidType(
-            rows,
-            profileType: inland?.deliveryType,
-            profilePrepaid: inland?.isPrepaid ?? false,
-          ),
-        );
+        _extraCosts = ReceiptDeliveryCost.forRows(extraCosts, rows, feeKinds);
         _loading = false;
       });
     } catch (error) {
@@ -853,12 +847,13 @@ class StatementDocumentRenderer {
       throw StateError('${request.receiptNumber}: 명세서 데이터가 없습니다.');
     }
     final freight = await FreightService.instance.calculate(rows);
+    final feeKinds = <Map<String, dynamic>, String>{};
     final inland = await StatementService.instance.deliveryForReceipt(
       route: request.routeLabel,
       year: request.year,
       voyage: request.voyage,
       receiptNumber: request.receiptNumber,
-      rows: rows,
+      rows: rows, feeKinds: feeKinds,
     );
     final extraCosts = await ReceiptExtraCostService.instance.list(
       route: request.routeLabel,
@@ -881,14 +876,7 @@ class StatementDocumentRenderer {
       inlandDeliveryText: inland?.toStatementText() ?? '',
       inlandDeliveryColor: inland == null ? null : DocumentDeliveryStyle.fromProfile(
         inland.deliveryType, prepaid: inland.isPrepaid, displayColor: inland.displayColor),
-      extraCosts: ReceiptDeliveryCost.forStatement(
-        extraCosts,
-        ReceiptDeliveryCost.prepaidType(
-          rows,
-          profileType: inland?.deliveryType,
-          profilePrepaid: inland?.isPrepaid ?? false,
-        ),
-      ),
+      extraCosts: ReceiptDeliveryCost.forRows(extraCosts, rows, feeKinds),
       logo: assets[0],
       qrUsd: assets[1],
       qrKip: assets[2],
