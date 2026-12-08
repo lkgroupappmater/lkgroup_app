@@ -2,10 +2,11 @@ import { decodeReceiptImage } from './receipt-image.ts';
 import png from 'npm:pngjs@7.0.0';
 import jpeg from 'npm:jpeg-js@0.4.4';
 
-// Independently generated Code 128 symbol widths for two synthetic identifiers.
+// Independently generated Code 128 symbol widths for synthetic identifiers.
 const fixtures = [
   ['9000012345678','2112322141212122222221223121311131231411221141313112223123112331112'],
   ['VTE11122233344','2112143111232133111321131232211131412312122231123121311113231321311232212331112'],
+  ['EE123456785LA','2112141321131321131131411122321311233311212411121141312132121321311113231312222331112'],
 ];
 Deno.test('read checksum-valid digital and thermal symbols with an obscured strip',()=>{
   for (const [number, widths] of fixtures) {

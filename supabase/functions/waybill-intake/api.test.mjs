@@ -210,3 +210,21 @@ test('scan and cached review retain a checksum-verified number without committin
  assert.equal(retry.status,200);assert.equal(retry.body.waybills[0].tracking_number,code);
  assert.equal(retry.body.waybills[0].carrier,'');assert.equal(offline.rpcCalls.length,0);
 });
+
+test('Lao Post barcode scan and cached review populate the existing parcel registration RPC once confirmed',async()=>{
+ const code='EE123456785LA',api=setup({data:ready,barcodeNumbers:[code],ocrFailure:true});
+ for(let i=0;i<2;i++){
+  const r=await api.call({action:'scan',batch_id:'batch',file_id:'file'});
+  assert.equal(r.status,200);
+  assert.deepEqual([r.body.waybills[0].carrier,r.body.waybills[0].tracking_number],['LAOPOST',code]);
+ }
+ assert.equal(api.ocrCalls,1);assert.equal(api.rpcCalls.length,0);
+ const reviewed={...entry,carrier:'LAOPOST',tracking_number:code};
+ const commit=entries=>api.call({action:'commit',batch_id:'batch',entries});
+ assert.equal((await commit([{...reviewed,confirmed:false}])).status,400);
+ assert.equal((await commit([reviewed])).status,200);
+ assert.equal((await commit([reviewed])).status,200);
+ const writes=api.rpcCalls.filter(c=>c.name==='commit_waybill_intake');
+ assert.equal(writes.length,1);
+ assert.deepEqual([writes[0].args.p_values[0].carrier,writes[0].args.p_values[0].tracking_number],['LAOPOST',code]);
+});

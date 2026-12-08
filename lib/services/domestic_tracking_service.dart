@@ -16,6 +16,16 @@ class DomesticTrackingService {
     if (RegExp(r'^JTLA\d{12}$').hasMatch(n)) return 'JT';
     if (RegExp(r'^VT\d{3}-\d{5}-\d{5}$').hasMatch(n) ||
         RegExp(r'^VT\d{13}$').hasMatch(n)) return 'MIXAY';
+    if (RegExp(r'^[A-Z]{2}\d{9}LA$').hasMatch(n)) {
+      const weights = [8, 6, 4, 2, 3, 5, 9, 7];
+      var sum = 0;
+      for (var i = 0; i < weights.length; i++) {
+        sum += int.parse(n[i + 2]) * weights[i];
+      }
+      final digit = 11 - sum % 11;
+      final expected = digit == 10 ? 0 : digit == 11 ? 5 : digit;
+      if (int.parse(n[10]) == expected) return 'LAOPOST';
+    }
     return null;
   }
 
