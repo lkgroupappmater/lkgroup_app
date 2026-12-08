@@ -1,3 +1,5 @@
+import { isLaoPostTracking, laoPostCaptionNumbers } from './lao-post.mjs';
+
 export const MAX_FILES = 50;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 250 * 1024 * 1024;
@@ -37,20 +39,71 @@ function captionNumber(carrier, text) {
   return numbers.length === 1 ? numbers[0] : '';
 }
 
+function printedCarriers(text) {
+  const brand = text.toUpperCase();
+  return [
+    ['ANS', /\bANOUSITH\b|\bAN[ZS]\b|ອານຸສິດ/],
+    ['LAOPOST', /\bLAO\s*POST\b|\bPOST[\s-]*X\b|ໄປສະນີ\s*ລາວ/],
+    ['HAL', /\bHOUNG\s*ALOUN\b|\bHAL\b|ຮຸ່ງອາລຸນ/],
+    ['MIXAY', /\bMIXAY\b/],
+    ['JT', /\bJ\s*&\s*T\b|\bJ\s*AND\s*T\b/],
+  ].filter(([, pattern]) => pattern.test(brand)).map(([code]) => code);
+}
+
+function canReadLaoPost(draft) {
+  return (!draft.carrier || draft.carrier === 'LAOPOST') && printedCarriers(draft.carrier_text || '').length <= 1;
+}
+
+function unusablePostalCaption(draft) {
+  const number = draft.tracking_number;
+  if (isLaoPostTracking(number)) return true; // A valid number needs matching caption evidence on this label.
+  if (!canReadLaoPost(draft)) return false;
+  if (/^[A-Z]{1,3}[0-9OILSBZ]{6,11}LA$/.test(number)) return true;
+  if (!draft.carrier && /\bEMS\b/i.test(draft.carrier_text || '')) return true;
+  if (draft.carrier !== 'LAOPOST') return false;
+  return !/^[A-Z0-9][A-Z0-9-]{5,39}$/.test(number) ||
+    /^\d{1,7}$|^\d{4}-\d\d-\d\d$|^\d{1,2}-\d{1,2}-\d{4}$|^\d+(?:LAK|KIP|KG)$/.test(number);
+}
+
+function postalConflict(draft) {
+  draft.tracking_number = '';
+  draft.barcode_conflict = true;
+  draft.note = 'More than one postal tracking number is visible or the barcode and caption disagree. Check the number below the barcode.';
+}
+
 function applyDecodedNumbers(drafts, decoded) {
   // Associate a physical barcode only with an exact transcription in a group
   // photo. For an incomplete single label, require one compatible payload.
   if (!drafts.length) {
-    for (const value of decoded.filter(n => /^(?:\d{13}|VTE\d{11})$/.test(n))) {
-      drafts.push({carrier:'', tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
+    for (const value of decoded.filter(n => /^(?:\d{13}|VTE\d{11})$/.test(n) || isLaoPostTracking(n))) {
+      drafts.push({carrier:isLaoPostTracking(value) ? 'LAOPOST' : '', tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
         note:'Barcode read. Check the courier and recipient on the original receipt before saving.'});
     }
     return;
   }
+  const postal = decoded.filter(isLaoPostTracking);
   for (const d of drafts) {
+    if (d.barcode_conflict) continue;
+    if (postal.length && canReadLaoPost(d)) {
+      const [printed] = laoPostCaptionNumbers(d.tracking_text || '');
+      const matched = postal.find(n => n === printed);
+      if (!matched && drafts.length === 1 && (printed || postal.length > 1)) {
+        postalConflict(d);
+        continue;
+      }
+      if (matched || (drafts.length === 1 && decoded.length === 1)) {
+        d.carrier = 'LAOPOST';
+        d.tracking_number = matched || postal[0];
+        d.decoded_barcode = d.tracking_number;
+        if (/could not be confirmed|unreadable|unclear|미인식/i.test(d.note)) {
+          d.note = 'Tracking number read from the barcode. Check the other fields against the photo.';
+        }
+      }
+      if (d.carrier === 'LAOPOST') continue;
+    }
     const pattern = d.carrier === 'ANS' ? /^\d{13}$/ : d.carrier === 'HAL' ? /^VTE\d{11}$/ : null;
     if (!pattern) {
-      if (!d.carrier && !d.tracking_number && drafts.length===1 && decoded.length===1) {
+      if (!d.carrier && !d.tracking_number && drafts.length===1 && decoded.length===1 && !isLaoPostTracking(decoded[0])) {
         d.tracking_number=decoded[0];d.decoded_barcode=decoded[0];
       }
       continue;
@@ -93,12 +146,10 @@ export function normalizeDrafts(data, decoded = [], cached = false) {
     // Literal logo evidence takes precedence over the model's enum guess.
     // Do not infer a courier from an unbranded 13-digit number.
     if(Object.hasOwn(d,'carrier_text')){
-      const brand=d.carrier_text.toUpperCase();
-      const brands=[['ANS',/\bANOUSITH\b|\bAN[ZS]\b|ອານຸສິດ/],['LAOPOST',/\bLAO\s*POST\b|\bPOST[\s-]*X\b/],['HAL',/\bHOUNG\s*ALOUN\b|\bHAL\b|ຮຸ່ງອາລຸນ/],['MIXAY',/\bMIXAY\b/],['JT',/\bJ\s*&\s*T\b|\bJ\s*AND\s*T\b/]].filter(([,pattern])=>pattern.test(brand));
-      const evidence=brands.length===1?brands[0][0]:'';
-      if(d.carrier!==evidence)d.note='Carrier checked against the printed brand. '+d.note;
+      const brands=printedCarriers(d.carrier_text);
+      const evidence=brands.length===1?brands[0]:'';
+      if(evidence && d.carrier!==evidence)d.note='Carrier checked against the printed brand. '+d.note;
       d.carrier=evidence;
-      if(!evidence)d.note='Carrier logo/name is unclear. Select the carrier after checking the photo. '+d.note;
     }
     if(/(?:included|copied|taken|provided).{0,70}(?:instruction|example)|per (?:developer )?instruction|not actually visible/i.test(d.note)){
       d.tracking_number='';
@@ -107,8 +158,15 @@ export function normalizeDrafts(data, decoded = [], cached = false) {
     }
     if(Object.hasOwn(d,'tracking_text')){
       const printed=d.tracking_text.replace(/\s/g,'').toUpperCase();
+      const postal=laoPostCaptionNumbers(d.tracking_text);
       const caption=captionNumber(d.carrier,d.tracking_text);
-      if(caption)d.tracking_number=caption;
+      if (postal.length && canReadLaoPost(d)) {
+        d.carrier = 'LAOPOST';
+        if (postal.length === 1) d.tracking_number = postal[0];
+        else postalConflict(d);
+      }
+      else if(caption)d.tracking_number=caption;
+      else if (unusablePostalCaption(d)) d.tracking_number='';
       else if(d.carrier==='HAL' && /^(?:HL\d{2}[- ]|\d{3,4}[A-Z]{3}$|020\d{8}$)/.test(d.tracking_number))d.tracking_number='';
       else if(d.tracking_number&&!printed.split(/[|｜]/).includes(d.tracking_number)){
         d.tracking_number='';d.note='The complete tracking number could not be confirmed from the printed barcode caption.';
@@ -119,6 +177,11 @@ export function normalizeDrafts(data, decoded = [], cached = false) {
     d.note=d.note.slice(0,240);
   }
   applyDecodedNumbers(drafts,[...new Set(decoded)]);
+  for (const d of drafts) {
+    if (!d.carrier && Object.hasOwn(d, 'carrier_text') && !d.barcode_conflict && !d.note.includes('Select the carrier')) {
+      d.note = ('Carrier logo/name is unclear. Select the carrier after checking the photo. ' + d.note).slice(0,240);
+    }
+  }
   // Legacy Anousith labels show account | full tracking, plus a large six-digit suffix.
   for(const d of drafts) if(d.carrier==='ANS'){
     const split=/^\d+[|｜]([0-9]{13})$/.exec(d.tracking_number);
@@ -134,7 +197,16 @@ export function normalizeDrafts(data, decoded = [], cached = false) {
       d.tracking_number='';if(!d.barcode_conflict)d.note='Read the complete 13-digit Anousith number below the barcode or beside the bill-number label. The left account number and large six-digit suffix are not waybills.';
     }
     return d;
-  }).filter(d=>{if(!(d.carrier==='ANS'&&d.tracking_number||d.carrier==='HAL'&&/^VTE\d{11}$/.test(d.tracking_number)))return true;const key=d.carrier+':'+d.tracking_number;if(seen.has(key))return false;seen.add(key);return true;});
+  }).filter(d => {
+    const uniqueNumber = (d.carrier === 'ANS' && d.tracking_number) ||
+      (d.carrier === 'HAL' && /^VTE\d{11}$/.test(d.tracking_number)) ||
+      (d.carrier === 'LAOPOST' && isLaoPostTracking(d.tracking_number));
+    if (!uniqueNumber) return true;
+    const key = d.carrier + ':' + d.tracking_number;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 export function validateReviewed(entries, files) {
   if (!Array.isArray(entries) || !entries.length || entries.length > MAX_FILES) throw Error('INVALID_BATCH');

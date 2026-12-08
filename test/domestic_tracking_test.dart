@@ -256,6 +256,12 @@ void main() {
     expect(DomesticTrackingService.detectCarrier('JTLA123456789012'), 'JT');
     expect(DomesticTrackingService.detectCarrier('VT123-12345-12345'), 'MIXAY');
     expect(DomesticTrackingService.detectCarrier('VT1231234512345'), 'MIXAY');
+    expect(DomesticTrackingService.detectCarrier('ee 12345678 5 la'), 'LAOPOST');
+    expect(DomesticTrackingService.detectCarrier('CP000000005LA'), 'LAOPOST');
+    expect(DomesticTrackingService.detectCarrier('EL000000080LA'), 'LAOPOST');
+    for (final bad in ['EE123456784LA', 'EE123456785CN', '01000', 'EMS', '182500', 'EL00000080LA']) {
+      expect(DomesticTrackingService.detectCarrier(bad), isNull);
+    }
     expect(DomesticTrackingService.detectCarrier('1234567890123'), isNull);
     expect(DomesticTrackingService.isAnsCandidate('1234567890123'), isTrue);
     expect(DomesticTrackingService.detectCarrier('VTE123'), isNull);
