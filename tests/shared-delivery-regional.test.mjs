@@ -55,6 +55,13 @@ test('reconciles by verified customer even when source numbers overlap, with no 
  assert.equal(data.filter(x=>x.customer_name==='Independent').length,3);
  assert.equal(data.find(x=>x.route_key==='kr_la_sea'&&x.customer_name==='Independent').source_no,52);
 });
+test('an empty phone resolves only through an unambiguous registered customer ID',async()=>{
+ await query("insert into customer_registry values('00000000-0000-4000-8000-000000000098',null)");
+ await query("insert into customer_registry_aliases values ('00000000-0000-4000-8000-000000000099','empty','')");
+ assert.match((await query("select lk_private.base_contact_key('Empty','') k"))[0].k,/^id:/);
+ await query("insert into customer_registry_aliases values ('00000000-0000-4000-8000-000000000098','empty','02000000000')");
+ assert.equal((await query("select lk_private.base_contact_key('Empty','') k"))[0].k,null);
+});
 test('Thai admin edit and partial sea BASE propagate by customer and keep the other worksheet',async()=>{
  const existing=identity(await shipments());
  await query("update local_delivery_profiles set destination_address='from Thai' where route_key='th_la_land' and source_no=40");

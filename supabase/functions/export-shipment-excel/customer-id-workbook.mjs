@@ -250,7 +250,17 @@ export function refreshCombinedDeliveryInputs(files,context,strings=sharedString
   notes:/^(내용|비고|remark|remarks|note|notes|content|메모)$/,selected:/^(사용|사용선택|선택|selected)$/
  };
  const aliases=new Map((context.aliases||[]).map(a=>[a.name_key+'|p'+a.phone_key,a.customer_registry_id]));
- const identity=(name,phone)=>{if(!nameKey(name)||!phoneKey(phone))return '';const k=matchKey(name,phone);return aliases.get(k)||k;};
+ const registeredNames=new Map();
+ for(const a of context.aliases||[]){
+  const ids=registeredNames.get(a.name_key)||new Set();
+  ids.add(a.customer_registry_id);registeredNames.set(a.name_key,ids);
+ }
+ const identity=(name,phone)=>{
+  if(!nameKey(name))return '';
+  const k=matchKey(name,phone);
+  if(phoneKey(phone))return aliases.get(k)||k;
+  return registeredNames.get(nameKey(baseName(name)))?.size===1?(aliases.get(k)||''):'';
+ };
  const stats={matched:0,added:0,remarks:0,sheets:0};
  const styles=txt(files['xl/styles.xml']||new Uint8Array());
  const fills=[...(styles.match(/<fills\b[^>]*>([\s\S]*?)<\/fills>/)?.[1]||'').matchAll(/<fill\b[^>]*>([\s\S]*?)<\/fill>/g)].map(x=>x[1].match(/<fgColor\b[^>]*\brgb="(?:[0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})"/)?.[1]?.toUpperCase()||'');
@@ -349,14 +359,7 @@ export function refreshCombinedDeliveryInputs(files,context,strings=sharedString
    const occupied=new Set(t.blocks.map(b=>b.no));
    const sample=t.blocks[0]?.first||t.head;let addedHeader=false;
    for(const d of missing){
-    const no=deliveryNumber(d);if(occupied.has(no)){
-     const prior=t.blocks.find(b=>b.no===no),first=k=>prior.rows.map(r=>c[k]?readRow(r,c[k],strings):'').find(Boolean)||'';
-     const diagnostics={type,no,matched:stats.matched,total:context.deliveries.length,blocks:t.blocks.length,columns:c,
-      sameName:nameKey(first('name'))===nameKey(d.customer_name),samePhone:phoneKey(first('phone'))===phoneKey(d.phone_display||d.phone),
-      hasName:!!first('name'),hasPhone:!!first('phone'),knownName:(context.aliases||[]).some(a=>a.name_key===nameKey(first('name'))),
-      knownContact:aliases.has(matchKey(first('name'),first('phone')))};
-     throw Error('통합 배송 번호 확인 '+JSON.stringify(diagnostics));
-    }
+    const no=deliveryNumber(d);if(occupied.has(no))throw Error('통합 배송 원본의 '+no+'번과 DB 고객이 다릅니다. 기존 고객 연결을 확인해 주세요.');
     occupied.add(no);
     const fields={[c.no]:no,...details(c,d),...business(c,d),[c.selected]:'사용'};
     const spare=t.kind===type?t.empty.shift():null;

@@ -6,7 +6,7 @@ insert into lk_private.delivery_base_backups(migration,payload)
 select '20261209_shared_base_detail',jsonb_build_object(
  'deliveries',(select jsonb_agg(to_jsonb(d) order by d.id) from public.local_delivery_profiles d),
  'remarks',(select jsonb_agg(to_jsonb(r) order by r.id) from public.customer_statement_share_rules r)
-);
+) on conflict(migration) do nothing;
 
 create table lk_private.base_rule_sections (
   route_key text not null,
@@ -53,7 +53,9 @@ returns text language sql stable set search_path='' as $$
  select coalesce(
    (select 'id:'||r.id::text from public.customer_registry_aliases a
     join public.customer_registry r on r.id=a.customer_registry_id and r.merged_into is null
-    where a.name_key=k.n and a.phone_key=k.p and k.n<>'' and k.p<>''),
+    where a.name_key=k.n and a.phone_key=k.p and k.n<>'' and (k.p<>'' or not exists(
+       select 1 from public.customer_registry_aliases other join public.customer_registry reg on reg.id=other.customer_registry_id and reg.merged_into is null
+       where other.name_key=k.n and reg.id<>r.id))),
    case when k.n<>'' and k.p<>'' then jsonb_build_array(k.n,k.p)::text end)
  from k;
 $$;
@@ -337,6 +339,12 @@ end $$;
 insert into lk_private.base_delivery_copies
 select p.id from public.local_delivery_profiles p where not exists (
  select 1 from lk_private.delivery_base_backups b, jsonb_array_elements(b.payload->'deliveries') r
+ where b.migration='20261209_shared_base_detail' and (r->>'id')::bigint=p.id
+) on conflict do nothing;
+
+insert into lk_private.base_remark_copies
+select p.id from public.customer_statement_share_rules p where not exists (
+ select 1 from lk_private.delivery_base_backups b, jsonb_array_elements(b.payload->'remarks') r
  where b.migration='20261209_shared_base_detail' and (r->>'id')::bigint=p.id
 ) on conflict do nothing;
 
