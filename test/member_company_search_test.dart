@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:lkgroup_app/config/supabase_config.dart';
 import 'package:lkgroup_app/models/app_user.dart';
 import 'package:lkgroup_app/services/shipment_service.dart';
+import 'package:lkgroup_app/screens/shipment_search_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -84,6 +85,33 @@ void main() {
       'p_invoice': 'WB-1234', 'p_recipient': member.name, 'p_phone': member.phone,
     });
     expect(calls.any((r) => r.url.path.endsWith('search_shipments_by_invoice_suffix')), isFalse);
+  });
+
+  testWidgets('cargo cards show the warehouse date for each box, including masked results', (tester) async {
+    const trip = {'route': '한국->라오스 해상', 'shipment_year': 2026, 'voyage': '01'};
+    responses['search_shipments_for_current_user'] = [
+      {...trip, 'id': 1, 'box_number': 'QA-01', 'received_at': '2026-01-31'},
+    ];
+    responses['lookup_member_contact_cargo'] = [
+      {...trip, 'id': 2, 'box_number': 'QA-02', 'contact_lookup': true,
+        'invoice_suffix_match': true, 'direct_hit': false, 'received_at': null,
+        'created_at': '2026-02-01T00:00:00Z'},
+    ];
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1000, 2200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: ShipmentSearchBody(
+      language: AppLanguage.english, isLoggedIn: true, currentUser: member,
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Search Cargo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Warehouse receipt date'), findsNWidgets(2));
+    expect(find.text('2026-01-31'), findsOneWidget);
+    expect(find.text('Not recorded'), findsOneWidget);
+    expect(find.textContaining('2026-02-01'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('sender and receiver fields validate each person separately', (tester) async {
