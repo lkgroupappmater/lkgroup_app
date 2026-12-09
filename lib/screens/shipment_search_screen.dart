@@ -621,7 +621,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     final key = _queryKey;
     final request = ++_searchRequest;
     try {
-      final dbRows = await ShipmentService.instance.searchRows(
+      final cargo = await ShipmentService.instance.searchRows(
         route: _selectedRouteLabel,
         invoice: _invoiceCtrl.text.trim(),
         recipient: _recipientCtrl.text.trim(),
@@ -630,6 +630,8 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
         voyage: _voyage,
         currentUser: widget.currentUser,
       );
+      if (!mounted || request != _searchRequest || key != _queryKey) return;
+      final dbRows = await ScheduleService.instance.withMemberVoyageDates(cargo);
       if (!mounted || request != _searchRequest || key != _queryKey ||
           (background && !canApplyAutoRefresh)) return;
       setState(() {
@@ -1437,12 +1439,13 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
               _row(_l('화물번호'), '${r['box_number'] ?? '-'}'),
               _row(_l('송장번호'), '${r['invoice_number'] ?? '-'}'),
               _row(_l('물류센터 입고일'), _dateOnly(r['received_at'])),
+              ..._voyageDateRows(r),
               if (companyResult || r['contact_lookup'] == true) ...[
                 _row(_l('이름'), '${r['consignee_name'] ?? '-'}'),
                 _row(_l('연락처'), '${r['consignee_phone'] ?? '-'}'),
               ],
               if (r['contact_lookup'] == true)
-                _row(_l('상태'), '${r['status'] ?? '-'}'),
+                _row(_l('상태'), r['status'] == 'registered' ? _l('등록 완료') : '${r['status'] ?? '-'}'),
               if (!companyResult && r['invoice_suffix_match'] == true && r['direct_hit'] != false) ...[
                 const SizedBox(height: 8),
                 SizedBox(
@@ -1506,6 +1509,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                     '${_weightOneDecimal(r['weight_kg'])} kg / $size',
                   ),
                   _row(_l('물류센터 입고일'), receivedDate),
+                  ..._voyageDateRows(r),
                   _row(
                     CargoTrackingLabels.text(widget.language, 'current'),
                     trackingSummary,
@@ -1545,6 +1549,21 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     final number = double.tryParse(text);
     return number == null ? (text.isEmpty ? '-' : text) : number.round().toString();
   }
+  List<Widget> _voyageDateRows(Map<String, dynamic> row) {
+    final dates = row['voyage_dates'];
+    if (dates is! Map) return const [];
+    if (dates['unavailable'] == true) return [_row(_l('항차 일정'), _l('일정 조회 일시 불가'))];
+    final arrival = dates['arrived_on'] ?? dates['estimated_arrival'];
+    final dispatch = dates['dispatched_on'] ?? dates['estimated_dispatch'];
+    final listed = dates['listed'] == true;
+    return [
+      _row(_l(dates['arrived_on'] == null && dates['estimated_arrival'] != null ? '라오스 도착 예정일' : '라오스 도착일'),
+          arrival?.toString() ?? _l(listed && dates['dispatched_on'] == null ? '진행 중' : '기록 없음')),
+      _row(_l(dates['dispatched_on'] == null && dates['estimated_dispatch'] != null ? '라오스 출고 예정일' : '라오스 출고일'),
+          dispatch?.toString() ?? _l(listed || dates['arrived_on'] != null ? '미확인' : '기록 없음')),
+    ];
+  }
+
   String _dateOnly(dynamic value) {
     final text = '${value ?? ''}'.trim();
     if (text.isEmpty) return _l('미등록');

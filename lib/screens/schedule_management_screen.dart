@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../core/app_colors.dart';
 import '../core/app_language.dart';
 import '../core/route_catalog.dart';
+import '../core/cargo_ui_strings.dart';
+import '../services/schedule_service.dart';
 import '../core/shipment_period_labels.dart';
 import '../core/ui_localizations.dart';
 import '../models/app_user.dart';
@@ -142,6 +144,10 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
     final voyage = TextEditingController(text: _text(existing ?? {}, 'voyage'));
     final close = TextEditingController(text: _text(existing ?? {}, 'booking_close_date'));
     final eta = TextEditingController(text: _text(existing ?? {}, 'estimated_arrival_date'));
+    final milestoneLabels = {'estimated_dispatch_date':'라오스 출고 예정일','laos_arrived_on':'라오스 도착일','laos_dispatched_on':'라오스 출고일'};
+    final milestoneDates = {
+      for (final key in milestoneLabels.keys) key: TextEditingController(text: _text(existing ?? {}, key)),
+    };
     final detail = TextEditingController(text: _text(existing ?? {}, 'detail'));
     final routeEn =
         TextEditingController(text: _text(existing ?? {}, 'route_en'));
@@ -266,6 +272,23 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                       FormValidators.date(v, required: true),
                     ),
                   ),
+                  if (ScheduleService.isLaosBound(route))
+                    for (final entry in milestoneDates.entries)
+                      TextFormField(
+                        controller: entry.value,
+                        keyboardType: TextInputType.datetime,
+                        decoration: InputDecoration(labelText: CargoUiStrings.get(widget.language, milestoneLabels[entry.key]!)),
+                        validator: (value) {
+                          final error = _validation(FormValidators.date(value));
+                          if (error != null || entry.key != 'laos_dispatched_on') return error;
+                          final arrival = FormValidators.normalizeDate(milestoneDates['laos_arrived_on']!.text);
+                          final dispatch = FormValidators.normalizeDate(value ?? '');
+                          if (arrival.isNotEmpty && dispatch.isNotEmpty && dispatch.compareTo(arrival) < 0) {
+                            return _u('출고일은 도착일과 같거나 이후여야 합니다.');
+                          }
+                          return null;
+                        },
+                      ),
                   IgnorePointer(ignoring: saving, child: ContentMediaEditor(items: attachments, kind: 'schedule', language: widget.language, onBusy: (value) { if (dialogContext.mounted) setDialogState(() => mediaBusy=value); })),
                   TextFormField(
                     controller: detail,
@@ -328,6 +351,9 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                   'destination': to.text.trim(),
                   'booking_close_date': FormValidators.normalizeDate(close.text),
                   'estimated_arrival_date': FormValidators.normalizeDate(eta.text),
+                  if (ScheduleService.isLaosBound(route))
+                    for (final entry in milestoneDates.entries)
+                      entry.key: entry.value.text.trim().isEmpty ? null : FormValidators.normalizeDate(entry.value.text),
                   'detail': detail.text.trim(),
                   'route_en': routeEn.text.trim(),
                   'origin_en': originEn.text.trim(),
@@ -369,6 +395,7 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
     voyage.dispose();
     close.dispose();
     eta.dispose();
+    for (final controller in milestoneDates.values) { controller.dispose(); }
     detail.dispose();
     routeEn.dispose();
     originEn.dispose();

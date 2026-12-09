@@ -42,6 +42,10 @@ class UiLocalizations {
   }
 
   static const Map<String, String> _english = {
+    '출고일은 도착일과 같거나 이후여야 합니다.': 'Dispatch must be on or after arrival.',
+    '초기화': 'Reset',
+    '출발일': 'Departure date',
+    '도착일': 'Arrival date',
     '예: member@example.com': 'e.g. member@example.com',
     '대문자 + 소문자 + 숫자 포함 8자 이상':
         'At least 8 characters with uppercase, lowercase and a number',
@@ -287,6 +291,10 @@ class UiLocalizations {
   };
 
   static const Map<String, String> _lao = {
+    '출고일은 도착일과 같거나 이후여야 합니다.': 'ວັນທີຈ່າຍອອກຕ້ອງເປັນມື້ດຽວກັນກັບວັນທີມາຮອດ ຫຼື ຫຼັງຈາກນັ້ນ.',
+    '초기화': 'ລ້າງຕົວກອງ',
+    '출발일': 'ວັນທີອອກເດີນທາງ',
+    '도착일': 'ວັນທີມາຮອດ',
     '예: member@example.com': 'ຕົວຢ່າງ: member@example.com',
     '대문자 + 소문자 + 숫자 포함 8자 이상':
         'ຢ່າງໜ້ອຍ 8 ຕົວ ມີຕົວພິມໃຫຍ່, ຕົວພິມນ້ອຍ ແລະ ຕົວເລກ',
