@@ -1436,7 +1436,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
               const SizedBox(height: 8),
               _row(_l('화물번호'), '${r['box_number'] ?? '-'}'),
               _row(_l('송장번호'), '${r['invoice_number'] ?? '-'}'),
-              _row(_l('입고날짜'), _dateOnly(r['received_at'])),
+              _row(_l('물류센터 입고일'), _dateOnly(r['received_at'])),
               if (companyResult || r['contact_lookup'] == true) ...[
                 _row(_l('이름'), '${r['consignee_name'] ?? '-'}'),
                 _row(_l('연락처'), '${r['consignee_phone'] ?? '-'}'),
@@ -1505,7 +1505,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                     _l('무게 / 크기'),
                     '${_weightOneDecimal(r['weight_kg'])} kg / $size',
                   ),
-                  _row(_l('입고날짜'), receivedDate),
+                  _row(_l('물류센터 입고일'), receivedDate),
                   _row(
                     CargoTrackingLabels.text(widget.language, 'current'),
                     trackingSummary,
@@ -1547,13 +1547,8 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   }
   String _dateOnly(dynamic value) {
     final text = '${value ?? ''}'.trim();
-    if (text.isEmpty) return '-';
-    final parsed = DateTime.tryParse(text);
-    if (parsed == null) {
-      return text.length >= 10 ? text.substring(0, 10) : text;
-    }
-    final local = parsed.toLocal();
-    return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+    if (text.isEmpty) return _l('미등록');
+    return text.length > 10 ? text.substring(0, 10) : text;
   }
 
   String _companyOf(Map<String, dynamic> row) {
