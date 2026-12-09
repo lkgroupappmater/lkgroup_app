@@ -38,7 +38,7 @@ before(async()=>{
   insert into excel_workbook_policies(route_key,shipment_year,voyage,changes) values('th_la_land',2026,'12','{"deliveries":{"province|40":{"patch":{"paid_by":"voyage-only"}}}}');
  `);
  const before=await shipments(),oldRemarks=await remarks();
- await db.exec('begin;'+migration('20261209030517_share_base_delivery_and_remarks.sql')+'commit;');
+ await db.exec('begin;'+migration('20261209045514_share_base_delivery_and_remarks.sql')+'commit;');
  const snapshot=await shipments(),afterRemarks=await remarks();
  for(const [prev,next] of [[before,snapshot],[oldRemarks,afterRemarks]])assert.deepEqual(identity(next.filter(x=>prev.some(y=>y.id===x.id))),identity(prev));
  await db.query("select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false)");
