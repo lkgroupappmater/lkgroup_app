@@ -1,4 +1,4 @@
-/// Parses the separate input sheets in the approved SEA/AIR workbooks.
+/// Parses the separate input sheets when present in a route workbook.
 /// Formula helper columns are intentionally outside the input ranges.
 class AutomationWorkbookRules {
   static String key(String value) => value.trim().toLowerCase().replaceAll(RegExp(r'[\s,·ㆍ._/()\-]+'), '');
@@ -12,7 +12,7 @@ class AutomationWorkbookRules {
     int Function(String sheet, int row)? colorPriority,
   }) {
     final sheets = workbook.entries.where((e) => ['지방배송', '시내배송'].contains(key(e.key))).toList();
-    if (sheets.isEmpty || !['kr_la_sea', 'kr_la_air', 'th_la_land'].contains(routeKey)) return null;
+    if (sheets.isEmpty) return null;
     final result = <int, Map<String, dynamic>>{};
     for (final sheet in sheets) {
       final city = key(sheet.key) == '시내배송';

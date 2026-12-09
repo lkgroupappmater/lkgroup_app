@@ -1,3 +1,5 @@
+import {isCombinedDeliverySheet} from './base-rule-sections.mjs';
+import {deliverySheetIndex} from './shared-delivery-layout.mjs';
 import {discountPhoneTokens} from './discount-matching.mjs';
 import {inlineRichTextStrings,preserveCellText} from './cell-text-format.mjs';
 import {planDeliveryBlocks, deliveryNumber} from './shared-delivery-blocks.mjs';
@@ -234,6 +236,151 @@ function connectSpotStatements(files,tables,strings,prefix,legacy=false){
  return rows.length-5;
 }
 
+// Legacy regional templates put the customer tables on one worksheet. Work
+// with the authored header columns and retain every other cell and alternative.
+export function refreshCombinedDeliveryInputs(files,context,strings=sharedStrings(files)){
+ const stats={matched:0,added:0,remarks:0,sheets:0};
+ const combined=deliverySheetIndex(files).filter(s=>isCombinedDeliverySheet(s.name)&&files[s.path]);
+ if(!combined.length)return stats;
+ const norm=v=>String(v??'').toLowerCase().replace(/[\s,·ㆍ._/()\-]+/g,'');
+ const kindOf=v=>/명세서선공[유개]고객|statementsharecustomer/.test(v)?'remark':
+  /지방배송고객|provincedeliverycustomer/.test(v)?'province':/시내배송고객|citydeliverycustomer/.test(v)?'city':null;
+ const patterns={
+  no:/^(no|번호|순번|순서)$/,name:/^(name|이름|성명|고객명|customername)$/,
+  phone:/전화|연락처|^(tel|phone|phonenumber|mobile)$/,carrier:/배송업체|배송회사|운송회사|localcompany|deliverycompany|transportcompany/,
+  address:/목적지|배송지|주소|destination|address/,alternate:/receiver|수령인|수신인|영문|englishname|alternatename/,
+  company:/^(회사명|상호|업체명|companyname|customercompany)$/,pay:/payinadvance|선결[제재]|paidby|payment|결제|지불/,
+  notes:/^(내용|비고|remark|remarks|note|notes|content|메모)$/,selected:/^(사용|사용선택|선택|selected)$/
+ };
+ const aliases=new Map((context.aliases||[]).map(a=>[a.name_key+'|p'+a.phone_key,a.customer_registry_id]));
+ const registeredNames=new Map();
+ for(const a of context.aliases||[]){
+  const ids=registeredNames.get(a.name_key)||new Set();
+  ids.add(a.customer_registry_id);registeredNames.set(a.name_key,ids);
+ }
+ const identity=(name,phone)=>{
+  if(!nameKey(name))return '';
+  const k=matchKey(name,phone);
+  if(phoneKey(phone))return aliases.get(k)||k;
+  return registeredNames.get(nameKey(baseName(name)))?.size===1?(aliases.get(k)||''):'';
+ };
+ const styles=txt(files['xl/styles.xml']||new Uint8Array());
+ const fills=[...(styles.match(/<fills\b[^>]*>([\s\S]*?)<\/fills>/)?.[1]||'').matchAll(/<fill\b[^>]*>([\s\S]*?)<\/fill>/g)].map(x=>x[1].match(/<fgColor\b[^>]*\brgb="(?:[0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})"/)?.[1]?.toUpperCase()||'');
+ const colours=[...(styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1]||'').matchAll(/<xf\b[^>]*>/g)].map(x=>fills[Number(x[0].match(/\bfillId="(\d+)"/)?.[1]||0)]||'');
+ const priority=color=>{const n=parseInt(color,16);return ['FFFF00','FFD966','FFF2CC','FFE699'].includes(color)||((n>>16&255)>=225&&(n>>8&255)>=190&&(n&255)<=170)?3:['FFC000','F4B183','F8CBAD','FCE4D6','FF9900'].includes(color)?2:1;};
+ for(const {path} of combined){
+  const original=txt(files[path]),physical=[...original.matchAll(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g)].map(m=>({n:+m[1],xml:m[0],cells:parsedCells(m[0])}));
+  let section=null,table=null,block=null;
+  const tables=[],updates=new Map(),extras=[];
+  const set=(r,fields)=>{const changes=updates.get(r.n)||{};for(const [c,v] of Object.entries(fields))if(c!=='undefined'&&readRow(r,c,strings)!==String(v??''))changes[c]=v??'';updates.set(r.n,changes);};
+  for(const r of physical){
+   const vals=[...r.cells].filter(([c])=>columnIndex(c)<=32).map(([c,x])=>[c,cellValue(x,strings)]);
+   const kind=kindOf(norm(vals.map(v=>v[1]).join(' ')));
+   if(kind){section=kind;table=null;block=null;continue;}
+   const columns={};
+   for(const [c,v] of vals)for(const [k,pattern] of Object.entries(patterns))if(!columns[k]&&pattern.test(norm(v)))columns[k]=c;
+   if(columns.name&&columns.phone&&(section==='remark'||columns.no&&(columns.carrier||columns.address))){
+    table={kind:section,head:r,cols:columns,blocks:[],empty:[]};tables.push(table);block=null;continue;
+   }
+   if(!table)continue;
+   const c=table.cols,get=k=>c[k]?readRow(r,c[k],strings):'';
+   const number=Number(get('no'));
+   const hasData=Object.values(c).some(col=>readRow(r,col,strings));
+   if(!hasData){table.empty.push(r);continue;}
+   table.lastData=r.n;
+   if(table.kind==='remark'){
+    if(get('name')&&get('phone'))table.blocks.push({first:r,rows:[r],no:number});
+    continue;
+   }
+   if(number>0&&(!block||block.no!==number||get('name'))){
+    block={first:r,rows:[],no:number};table.blocks.push(block);
+   }
+   if(block)block.rows.push(r);
+  }
+  if(!tables.length){
+   if(context.deliveries?.length)throw Error('통합 배송 시트의 고객명·전화·운송업체 제목을 확인해 주세요.');
+   continue;
+  }
+  for(const t of tables)t.empty=t.empty.filter(r=>r.n>(t.lastData||t.head.n));
+
+  stats.sheets++;
+  let last=physical.at(-1)?.n||1;
+  const append=(sample,values)=>{
+   const n=++last,attrs=sample.xml.match(/^<row\b([^>]*)>/)?.[1]?.replace(/\s(?:r|spans)="[^"]*"/g,'')||'';
+   const cells=Object.entries(values).filter(([c])=>c!=='undefined').sort(([a],[b])=>columnIndex(a)-columnIndex(b)).map(([c,v])=>cell(c+n,v??'',sample.cells.get(c)?.match(/\bs="(\d+)"/)?.[1]||'')).join('');
+   extras.push('<row r="'+n+'"'+attrs+'>'+cells+'</row>');
+  };
+  const assigned=new Set(),byIdentity=new Map();
+  for(const d of context.deliveries||[]){const k=identity(d.customer_name,d.phone_display||d.phone);if(k){const matches=byIdentity.get(k)||[];matches.push(d);byIdentity.set(k,matches);}}
+  const details=(c,d)=>({[c.name]:d.customer_name,[c.phone]:d.phone_display||d.phone,[c.alternate]:d.alternate_name,[c.company]:d.company_name,[c.pay]:d.paid_by});
+  const business=(c,d)=>({[c.carrier]:d.local_company,[c.address]:d.destination_address,[c.notes]:d.notes});
+  for(const t of tables.filter(t=>t.kind!=='remark')){
+   const c=t.cols;
+   for(const b of t.blocks){
+    const lookup=k=>b.rows.map(r=>c[k]?readRow(r,c[k],strings):'').find(Boolean)||'';
+    const candidates=(byIdentity.get(identity(lookup('name'),lookup('phone')))||[]).filter(d=>!assigned.has(d)&&(!t.kind||t.kind===d.delivery_type));
+    const d=candidates.find(d=>deliveryNumber(d)===b.no)||(candidates.length===1?candidates[0]:null);
+    if(!d)continue;
+    const options=b.rows.filter(r=>c.carrier&&readRow(r,c.carrier,strings)||c.address&&readRow(r,c.address,strings));
+    const filled=options.length?options:[b.first];
+    const color=(r,col)=>colours[Number(r.cells.get(col)?.match(/\bs="(\d+)"/)?.[1]||0)]||'';
+    const sameType=filled.filter(r=>{const city=t.kind==='city'||!t.kind&&([...r.cells.keys()].some(col=>color(r,col)==='92D050')||/시내\s*배송|city/i.test([...r.cells.values()].map(x=>cellValue(x,strings)).join(' ')));return city===(d.delivery_type==='city');});
+    const pool=sameType.length?sameType:filled,preferred=pool.filter(r=>c.address&&readRow(r,c.address,strings));
+    const score=r=>Math.max(priority(color(r,c.carrier)),priority(color(r,c.address)));
+    const chosen=pool.find(r=>c.selected&&/^(사용|선택|1|true|yes|y|✓|✔)$/i.test(readRow(r,c.selected,strings)))||
+      (d.delivery_type==='city'?pool[0]:(preferred.length?preferred:pool).slice().sort((a,b)=>score(b)-score(a)||a.n-b.n)[0]);
+    const alternate=filled.find(r=>r!==chosen&&c.carrier&&d.local_company&&nameKey(readRow(r,c.carrier,strings))===nameKey(d.local_company)&&(!c.address||readRow(r,c.address,strings)===String(d.destination_address??'')));
+    if(alternate&&c.carrier&&nameKey(readRow(chosen,c.carrier,strings))!==nameKey(d.local_company)){
+     set(alternate,{[c.carrier]:readRow(chosen,c.carrier,strings),[c.address]:c.address?readRow(chosen,c.address,strings):''});
+    }
+    set(b.first,details(c,d));set(chosen,business(c,d));assigned.add(d);stats.matched++;
+   }
+  }
+  for(const t of tables.filter(t=>t.kind==='remark')){
+   const c=t.cols,notes=(context.shares||[]).filter(r=>r.active),used=new Set();
+   for(const b of t.blocks){
+    const k=identity(readRow(b.first,c.name,strings),readRow(b.first,c.phone,strings));
+    const d=notes.find(r=>identity(r.customer_name,r.phone_display||r.phone)===k);
+    if(d){set(b.first,{[c.name]:d.customer_name,[c.phone]:d.phone_display||d.phone,[c.notes]:d.content});used.add(d);stats.remarks++;}
+   }
+   for(const d of notes.filter(r=>!used.has(r))){
+    const fields={[c.no]:d.source_no,[c.name]:d.customer_name,[c.phone]:d.phone_display||d.phone,[c.notes]:d.content};
+    const spare=t.empty.shift();
+    if(spare)set(spare,fields);else if(t===tables.at(-1))append(t.blocks[0]?.first||t.head,fields);
+    else throw Error('통합 배송 원본의 Remark 입력 공간이 부족합니다.');
+    stats.remarks++;
+   }
+  }
+  // Add a continuation at the bottom of a full legacy table. Existing rows,
+  // formulas, merged ranges, and drawing anchors keep their original coordinates.
+  for(const type of ['province','city']){
+   const t=tables.find(t=>t.kind===type)||tables.find(t=>!t.kind);if(!t)continue;
+   const c=t.cols,missing=(context.deliveries||[]).filter(d=>d.delivery_type===type&&!assigned.has(d)).sort((a,b)=>a.source_no-b.source_no);
+   if(!missing.length)continue;
+   const occupied=new Set(t.blocks.map(b=>b.no));
+   const sample=t.blocks[0]?.first||t.head;let addedHeader=false;
+   for(const d of missing){
+    const no=deliveryNumber(d);if(occupied.has(no))throw Error('통합 배송 원본의 '+no+'번과 DB 고객이 다릅니다. 기존 고객 연결을 확인해 주세요.');
+    occupied.add(no);
+    const fields={[c.no]:no,...details(c,d),...business(c,d),[c.selected]:'사용'};
+    const spare=t.kind===type?t.empty.shift():null;
+    if(spare)set(spare,fields);else{
+     if(!addedHeader){
+      append(t.head,{[c.no]:type==='province'?'지방배송 고객 List':'시내배송 고객 List'});
+      append(t.head,Object.fromEntries(Object.values(c).map(col=>[col,readRow(t.head,col,strings)])));addedHeader=true;
+     }
+     append(sample,fields);
+    }
+    assigned.add(d);stats.added++;
+   }
+  }
+  let output=original.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>patchRow(row,+n,updates.get(+n)));
+  if(extras.length)output=output.replace('</sheetData>',extras.join('')+'</sheetData>').replace(/(<dimension\b[^>]*\bref="[A-Z]+\d+:)([A-Z]+)(\d+)"/,(all,start,end,n)=>start+end+Math.max(+n,last)+'"');
+  files[path]=bytes(output);
+ }
+ return stats;
+}
+
 // Refresh existing input tables only; their pricing/Remark formulas stay intact.
 function refreshPolicyInputs(files,context,strings){
  const rowsOf=text=>[...text.matchAll(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g)].map(m=>({n:Number(m[1]),xml:m[0]}));
@@ -305,6 +452,7 @@ export function applyCustomerIdWorkbook(files,context,{prefix='LKS',shipments=[]
 function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[],base=false,managedDelivery=false,preserveDeliveryLayout=false}={}){
  const strings=sharedStrings(files),cargoPath=sheetPath(files,'물품 입고 내역'),deliveryRefs=new Map(),deliveryRefFormulas=new Map();
  refreshPolicyInputs(files,context,strings);
+ const combinedInputs=base?refreshCombinedDeliveryInputs(files,context,strings):null;
  // Refresh only editable delivery input columns, keeping existing calculation,
  // address-selection, validation and print sections intact.
  for(const [name,type,tag] of [['지방배송','province','L'],['시내배송','city','C']]){
@@ -318,7 +466,17 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
    if(current)current.rows.push(row);
    if(['A','B','D','E','F','G'].some(c=>read(row,c)))lastInput=row.n;
   }
-  const updates=new Map(),set=(n,c,v)=>{if(!updates.has(n))updates.set(n,{});updates.get(n)[c]=v;};
+  const rowsByNumber=new Map(physical.map(row=>[row.n,row])),updates=new Map();
+  const set=(n,c,value)=>{
+   const row=rowsByNumber.get(n),current=read(row,c),previous=row.cells.get(c)||'';
+   const textCell=/\bt="(?:inlineStr|s|str)"/.test(previous);
+   const sameType=typeof value==='number'?previous&&!textCell:!String(value??'')||textCell;
+   if(current===String(value??'')&&sameType&&!/<f(?:\s|>|\/)/.test(previous)){
+    const pending=updates.get(n);if(pending)delete pending[c];return;
+   }
+   if(!updates.has(n))updates.set(n,{});
+   updates.get(n)[c]=value;
+  };
   const plan=planDeliveryBlocks(profiles,blocks,{
    key:d=>matchKey(d.customer_name,d.phone_display||d.phone),
    readKey:b=>matchKey(read(b.first,'B'),read(b.first,'E')),
@@ -342,7 +500,7 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
    const first=block.first.n,end=Math.max(...choices.map(r=>r.n));
    deliveryRefFormulas.set(d.id,`IFERROR("${tag}|"&LOOKUP(2,1/('${name}'!$AD${first}:$AD${end}=1),ROW('${name}'!$AD${first}:$AD${end})),"")`);
   }
-  text=text.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>patchRow(row,n,updates.get(Number(n))));
+  text=text.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>patchRow(row,n,updates.get(Number(n)),rowsByNumber.get(Number(n))?.cells));
   files[path]=bytes(text);
  }
  const cargoData=cargoPath?files[cargoPath]:new Uint8Array();
@@ -352,7 +510,7 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
  newSheet(files,'고객 ID',tables.ids,{widths:[48,32,28,15,18],hiddenColumns:[1]});
  newSheet(files,'명세서 번호 관리',tables.controls,{widths:[22,18,34,20,20,14,20,20,14,22],hiddenColumns:[1,11,12,13,15],inputColumns:[{column:'F',values:['자동','잠금']}]});
  newSheet(files,'배송 매칭 확인',tables.delivery,{widths:[45,18,18,18,70,20,30,26,20,16,14,28,28,24,16,18,50,35],hiddenColumns:[1,2,3,9,10,11,12,13,14,15,16,17,18,19]});
- if(!cargoPath||last<=6){const spotCount=connectSpotStatements(files,tables,strings,prefix,legacy);return {tables,applied:spotCount>0,spotCount,version:ID_WORKBOOK_VERSION};}
+ if(!cargoPath||last<=6){const spotCount=connectSpotStatements(files,tables,strings,prefix,legacy);return {tables,combinedInputs,applied:spotCount>0,spotCount,version:ID_WORKBOOK_VERSION};}
  addProvisionalSheet(files,tables,'물품 입고 내역',last);
  const idByKey=new Map(tables.ids.slice(5).map(r=>[r[0],r[3]]));
  const controlByKey=new Map(tables.controls.slice(5).map(r=>[r[0],r[7].value]));
@@ -395,7 +553,7 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
   if(ordered.length>i)throw new Error(`고객 리스트의 기존 ${i}개 명세서 공간을 초과했습니다. 표 공간을 확인하세요.`);
   files[customerPath]=bytes(text);
  }
- return {tables,applied:true,version:ID_WORKBOOK_VERSION};
+ return {tables,combinedInputs,applied:true,version:ID_WORKBOOK_VERSION};
 }
 
 

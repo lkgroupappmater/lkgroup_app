@@ -1,5 +1,6 @@
 import {unzipWorkbook,zipWorkbook} from './workbook-zip.mjs';
 import {exportMetadata} from './workbook-finalizer-handler.mjs';
+import {baseRuleInventory} from './base-rule-sections.mjs';
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
 
 export function createWorkbookIdentityHandler({url,serviceKey,Unzip,Zip,ZipPassThrough,prepareIdentityWorkbook,request=fetch,reportError=console.error}){
@@ -10,7 +11,8 @@ export function createWorkbookIdentityHandler({url,serviceKey,Unzip,Zip,ZipPassT
   const metadata=exportMetadata(req.url);if(!metadata)return json(400,{error:'Invalid Excel output metadata.'});
   try{
    const files=await unzipWorkbook(new Uint8Array(await req.arrayBuffer()),{Unzip});
-   const deliveryLayout=await prepareIdentityWorkbook(files,metadata.route);
+   const preparedRules=await prepareIdentityWorkbook(files,metadata.route);
+   const deliveryLayout=preparedRules && 'deliveryLayout' in preparedRules ? preparedRules.deliveryLayout : preparedRules;
    if(files['_lk_internal_identity_context.json']||files['_lk_internal_delivery_layout.xlsm'])throw new Error('Internal Excel context was not consumed.');
    const prepared=await zipWorkbook(files,{Zip,ZipPassThrough});
    const target=new URL(url+'/functions/v1/finalize-shipment-excel');target.search=new URL(req.url).search;
@@ -24,6 +26,12 @@ export function createWorkbookIdentityHandler({url,serviceKey,Unzip,Zip,ZipPassT
    if(!response.ok||!completed?.ok||!completed?.integrity?.stored_download_verified)throw new Error(completed?.error||'Excel 최종 검증·저장 처리에 실패했습니다.');
    if(resourceRetries)completed.integrity.finalizer_resource_retries=resourceRetries;
    if(deliveryLayout)completed.integrity.shared_delivery_layout=deliveryLayout;
+   if (metadata.voyage === 'V00') {
+    const inventory = baseRuleInventory(files);
+    completed.integrity.base_rule_sections = inventory.sections;
+    completed.integrity.base_rule_forms = inventory.forms;
+    if(preparedRules?.combinedInputs?.sheets)completed.integrity.combined_delivery_inputs=preparedRules.combinedInputs;
+   }
    return json(200,completed);
   }catch(error){reportError('prepare-shipment-identities failed:',error);return json(500,{error:error?.message||'Excel 고객 ID 반영에 실패했습니다.'});}
  };

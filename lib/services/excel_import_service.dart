@@ -164,7 +164,7 @@ class ExcelImportService {
         message:
             'V00 BASE Update 완료: 실제 화물은 추가/삭제/덮어쓰기 하지 않고, '
             '$routeLabel 경로의 기준 원본·할인·선공유 규칙을 갱신했습니다. '
-            '${routeKey == 'kr_la_sea' || routeKey == 'kr_la_air' ? '라오스 지방·시내배송 정보와 배송 색상은 한국→라오스 해상·항공에 공통 적용됩니다. ' : ''}'
+            '같은 고객의 지방·시내배송과 Remark는 해당 항목을 사용하는 경로에 함께 반영됩니다. '
             '항차별 예외는 유지됩니다.',
       );
     }
@@ -709,17 +709,15 @@ class ExcelImportService {
     // Patch166: 새 BASE Excel은 지방배송/시내배송을 위·아래 별도 구간으로
     // 나누고 C열 Pay in advance를 명시합니다. 이제 색상/문구 추정보다
     // "구간 + Pay in advance"를 우선 source of truth로 사용합니다.
-    const supportedRoutes = <String>{
-      'kr_la_sea',
-      'kr_la_air',
-      'th_la_land',
-    };
-    if (!supportedRoutes.contains(routeKey)) return 0;
-
     final splitStyles = <String, Map<int, _DeliveryRowStyle>>{};
     final splitRules = AutomationWorkbookRules.deliveries(workbook, routeKey,
       colorPriority: (name, row) => (splitStyles[name] ??= _readLocalDeliveryStyles(bytes, name))[row]?.priorityFor(5, 6) ?? 1);
     if (splitRules != null) {
+      policyRules['delivery_sections'] = [
+        for (final name in workbook.keys)
+          if (AutomationWorkbookRules.key(name) == '지방배송') 'province'
+          else if (AutomationWorkbookRules.key(name) == '시내배송') 'city',
+      ];
       policyRules['deliveries'] = splitRules;
       return splitRules.length;
     }
@@ -1063,6 +1061,8 @@ class ExcelImportService {
 
     if (bySourceNo.isEmpty) return 0;
 
+    final sectionTypes = sections.map((s) => s.type).whereType<String>().toSet();
+    policyRules['delivery_sections'] = sections.any((s) => s.type == null) ? ['province', 'city'] : sectionTypes.toList();
     policyRules['deliveries'] = bySourceNo.values.toList(growable: false);
 
     // Patch167: do not run a global shipment refresh here.
