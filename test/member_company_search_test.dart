@@ -97,6 +97,11 @@ void main() {
         'invoice_suffix_match': true, 'direct_hit': false, 'received_at': null,
         'created_at': '2026-02-01T00:00:00Z'},
     ];
+    responses['member_cargo_voyage_dates'] = [
+      {'route':trip['route'],'year':'2026','voyage':'01','listed':true,
+       'estimated_arrival':'2026-02-14','estimated_dispatch':'2026-02-17',
+       'arrived_on':null,'dispatched_on':null},
+    ];
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1000, 2200);
     addTearDown(tester.view.resetPhysicalSize);
@@ -110,6 +115,12 @@ void main() {
     expect(find.text('Warehouse receipt date'), findsNWidgets(2));
     expect(find.text('2026-01-31'), findsOneWidget);
     expect(find.text('Not recorded'), findsOneWidget);
+    expect(find.text('Estimated arrival in Laos'), findsNWidgets(2));
+    expect(find.text('2026-02-14'), findsNWidgets(2));
+    expect(find.text('Estimated dispatch in Laos'), findsNWidgets(2));
+    expect(find.text('2026-02-17'), findsNWidgets(2));
+    final dates = calls.singleWhere((request)=>request.url.path.endsWith('member_cargo_voyage_dates'));
+    expect((jsonDecode(dates.body)['p_trips'] as List).length, 1);
     expect(find.textContaining('2026-02-01'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

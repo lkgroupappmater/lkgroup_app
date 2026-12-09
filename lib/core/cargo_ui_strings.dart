@@ -28,6 +28,18 @@ class CargoUiStrings {
   }
 
   static const Map<String, String> _english = {
+    '라오스 도착일': 'Laos arrival date',
+    '라오스 도착 예정일': 'Estimated arrival in Laos',
+    '라오스 출고일': 'Laos dispatch date',
+    '라오스 출고 예정일': 'Estimated dispatch in Laos',
+    '진행 중': 'In progress',
+    '기록 없음': 'No record',
+    '미확인': 'Unconfirmed',
+    '항차 일정': 'Voyage schedule',
+    '일정 조회 일시 불가': 'Schedule temporarily unavailable',
+    '등록 완료': 'Registered',
+    '상태': 'Status',
+    '이미 관리자 확인 대기 중인 요청이 있습니다.': 'A request is already awaiting administrator review.',
     '전체': 'All',
     '확인': 'OK',
     '취소': 'Cancel',
@@ -271,6 +283,18 @@ class CargoUiStrings {
   };
 
   static const Map<String, String> _lao = {
+    '라오스 도착일': 'ວັນທີມາຮອດລາວ',
+    '라오스 도착 예정일': 'ວັນທີຄາດວ່າຈະຮອດລາວ',
+    '라오스 출고일': 'ວັນທີຈ່າຍສິນຄ້າອອກຈາກສາງລາວ',
+    '라오스 출고 예정일': 'ວັນທີຄາດວ່າຈະຈ່າຍອອກຈາກສາງລາວ',
+    '진행 중': 'ກຳລັງດຳເນີນການ',
+    '기록 없음': 'ບໍ່ມີບັນທຶກ',
+    '미확인': 'ຍັງບໍ່ໄດ້ຢືນຢັນ',
+    '항차 일정': 'ຕາຕະລາງຖ້ຽວຂົນສົ່ງ',
+    '일정 조회 일시 불가': 'ບໍ່ສາມາດເບິ່ງຕາຕະລາງໄດ້ຊົ່ວຄາວ',
+    '등록 완료': 'ລົງທະບຽນແລ້ວ',
+    '상태': 'ສະຖານະ',
+    '이미 관리자 확인 대기 중인 요청이 있습니다.': 'ມີຄຳຮ້ອງທີ່ກຳລັງລໍຖ້າຜູ້ບໍລິຫານກວດສອບແລ້ວ.',
     '전체': 'ທັງໝົດ',
     '확인': 'ຕົກລົງ',
     '취소': 'ຍົກເລີກ',
