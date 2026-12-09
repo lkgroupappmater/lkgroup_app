@@ -42,7 +42,7 @@ export async function prepareIdentityWorkbook(files:Record<string,Uint8Array>,ro
   deliveryLayout={version:1,source:data.deliveryLayoutSource,sheets,approvedFonts};
   }
  }
-    applyCustomerIdWorkbook(files,identityContext,{prefix:receiptPrefix,shipments:enrichedShipments,base:isBaseRefresh,preserveSharedMasters:false,managedDelivery:['kr_la_sea','kr_la_air'].includes(routeKey),preserveDeliveryLayout:!!deliveryLayout});
+    const identityResult=applyCustomerIdWorkbook(files,identityContext,{prefix:receiptPrefix,shipments:enrichedShipments,base:isBaseRefresh,preserveSharedMasters:false,managedDelivery:['kr_la_sea','kr_la_air'].includes(routeKey),preserveDeliveryLayout:!!deliveryLayout});
     if(['kr_la_sea','kr_la_air'].includes(routeKey)){
      repairApprovedWorkbookFonts(files,'',{force:true,onlyDelivery:true});
      refreshDeliveryStyleGuard(files);
@@ -94,6 +94,6 @@ export async function prepareIdentityWorkbook(files:Record<string,Uint8Array>,ro
     // JavaScript compressor. VBA and all other parts remain byte-identical.
     restoreSharedFormulaMasters(files,originalSharedMasters);
     prepareWorkbookFinalization(files);
- return deliveryLayout;
+ return {deliveryLayout,combinedInputs:identityResult.combinedInputs};
 }
 

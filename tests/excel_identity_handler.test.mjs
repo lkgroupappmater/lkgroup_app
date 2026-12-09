@@ -10,7 +10,7 @@ const input=await zipWorkbook({[context]:strToU8('{}'),'xl/workbook.xml':strToU8
 function harness({consume=true,childStatus=200,childStatuses=[],verified=true}={}){
  let prepares=0,requests=0,firstOptions;
  const handler=createWorkbookIdentityHandler({url:'https://db.example',serviceKey:'internal-test-key',Unzip,Zip,ZipPassThrough,prepareIdentityWorkbook(files,route){assert.equal(route,'kr_la_sea');prepares++;if(consume)delete files[context];},async request(target,options){const status=childStatuses[requests]??childStatus;requests++;if(firstOptions){assert.deepEqual(options.body,firstOptions.body);assert.equal(options.signal,firstOptions.signal);}else firstOptions={...options,body:options.body.slice()};assert.equal(new URL(target).pathname,'/functions/v1/finalize-shipment-excel');assert.equal(options.headers.Authorization,'Bearer internal-test-key');assert.equal((await unzipWorkbook(options.body,{Unzip}))[context],undefined);return Response.json({ok:status===200,integrity:{stored_download_verified:verified},storage_path:'verified-output.xlsm'},{status});},reportError(){}});
- const request=(auth='Bearer internal-test-key')=>new Request('https://db.example/functions/v1/prepare-shipment-identities?route=kr_la_sea&year=2026&voyage=V10&file_name=SEA.xlsm',{method:'POST',headers:{authorization:auth},body:input});
+ const request=(auth='Bearer internal-test-key',voyage='V10')=>new Request('https://db.example/functions/v1/prepare-shipment-identities?route=kr_la_sea&year=2026&voyage='+voyage+'&file_name=SEA.xlsm',{method:'POST',headers:{authorization:auth},body:input});
  return {handler,request,get state(){return {prepares,requests};}};
 }
 test('identity processing rejects unauthenticated users before touching workbook or calling child',async()=>{
@@ -60,4 +60,11 @@ test('both internal stages reject an unconsumed private layout workbook',async()
  const finalizer=createWorkbookFinalizer({...common,createClient(){return {storage:{from(){return {upload(){touched=true;}};}}};},finalizeWorkbook(){touched=true;}});
  for(const handler of [identity,finalizer]){const request=new Request(harness().request().url,{method:'POST',headers:{authorization:'Bearer internal-test-key'},body});assert.equal((await handler(request)).status,500);}
  assert.equal(touched,false);
+});
+
+test('reports physical customer rule sections only for verified BASE output',async()=>{
+ const h=harness(),base=await h.handler(h.request(undefined,'V00'));
+ assert.deepEqual((await base.json()).integrity.base_rule_sections,[]);
+ const voyage=harness(),issued=await voyage.handler(voyage.request(undefined,'V01'));
+ assert.equal(Object.hasOwn((await issued.json()).integrity,'base_rule_sections'),false);
 });
