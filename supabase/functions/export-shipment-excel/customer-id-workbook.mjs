@@ -239,6 +239,9 @@ function connectSpotStatements(files,tables,strings,prefix,legacy=false){
 // Legacy regional templates put the customer tables on one worksheet. Work
 // with the authored header columns and retain every other cell and alternative.
 export function refreshCombinedDeliveryInputs(files,context,strings=sharedStrings(files)){
+ const stats={matched:0,added:0,remarks:0,sheets:0};
+ const combined=deliverySheetIndex(files).filter(s=>isCombinedDeliverySheet(s.name)&&files[s.path]);
+ if(!combined.length)return stats;
  const norm=v=>String(v??'').toLowerCase().replace(/[\s,·ㆍ._/()\-]+/g,'');
  const kindOf=v=>/명세서선공[유개]고객|statementsharecustomer/.test(v)?'remark':
   /지방배송고객|provincedeliverycustomer/.test(v)?'province':/시내배송고객|citydeliverycustomer/.test(v)?'city':null;
@@ -261,13 +264,11 @@ export function refreshCombinedDeliveryInputs(files,context,strings=sharedString
   if(phoneKey(phone))return aliases.get(k)||k;
   return registeredNames.get(nameKey(baseName(name)))?.size===1?(aliases.get(k)||''):'';
  };
- const stats={matched:0,added:0,remarks:0,sheets:0};
  const styles=txt(files['xl/styles.xml']||new Uint8Array());
  const fills=[...(styles.match(/<fills\b[^>]*>([\s\S]*?)<\/fills>/)?.[1]||'').matchAll(/<fill\b[^>]*>([\s\S]*?)<\/fill>/g)].map(x=>x[1].match(/<fgColor\b[^>]*\brgb="(?:[0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})"/)?.[1]?.toUpperCase()||'');
  const colours=[...(styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1]||'').matchAll(/<xf\b[^>]*>/g)].map(x=>fills[Number(x[0].match(/\bfillId="(\d+)"/)?.[1]||0)]||'');
  const priority=color=>{const n=parseInt(color,16);return ['FFFF00','FFD966','FFF2CC','FFE699'].includes(color)||((n>>16&255)>=225&&(n>>8&255)>=190&&(n&255)<=170)?3:['FFC000','F4B183','F8CBAD','FCE4D6','FF9900'].includes(color)?2:1;};
- for(const {name,path} of deliverySheetIndex(files)){
-  if(!isCombinedDeliverySheet(name)||!files[path])continue;
+ for(const {path} of combined){
   const original=txt(files[path]),physical=[...original.matchAll(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g)].map(m=>({n:+m[1],xml:m[0],cells:parsedCells(m[0])}));
   let section=null,table=null,block=null;
   const tables=[],updates=new Map(),extras=[];
@@ -465,7 +466,17 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
    if(current)current.rows.push(row);
    if(['A','B','D','E','F','G'].some(c=>read(row,c)))lastInput=row.n;
   }
-  const updates=new Map(),set=(n,c,v)=>{if(!updates.has(n))updates.set(n,{});updates.get(n)[c]=v;};
+  const rowsByNumber=new Map(physical.map(row=>[row.n,row])),updates=new Map();
+  const set=(n,c,value)=>{
+   const row=rowsByNumber.get(n),current=read(row,c),previous=row.cells.get(c)||'';
+   const textCell=/\bt="(?:inlineStr|s|str)"/.test(previous);
+   const sameType=typeof value==='number'?previous&&!textCell:!String(value??'')||textCell;
+   if(current===String(value??'')&&sameType&&!/<f(?:\s|>|\/)/.test(previous)){
+    const pending=updates.get(n);if(pending)delete pending[c];return;
+   }
+   if(!updates.has(n))updates.set(n,{});
+   updates.get(n)[c]=value;
+  };
   const plan=planDeliveryBlocks(profiles,blocks,{
    key:d=>matchKey(d.customer_name,d.phone_display||d.phone),
    readKey:b=>matchKey(read(b.first,'B'),read(b.first,'E')),
@@ -489,7 +500,7 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
    const first=block.first.n,end=Math.max(...choices.map(r=>r.n));
    deliveryRefFormulas.set(d.id,`IFERROR("${tag}|"&LOOKUP(2,1/('${name}'!$AD${first}:$AD${end}=1),ROW('${name}'!$AD${first}:$AD${end})),"")`);
   }
-  text=text.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>patchRow(row,n,updates.get(Number(n))));
+  text=text.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>patchRow(row,n,updates.get(Number(n)),rowsByNumber.get(Number(n))?.cells));
   files[path]=bytes(text);
  }
  const cargoData=cargoPath?files[cargoPath]:new Uint8Array();
