@@ -1,12 +1,12 @@
 import '../widgets/delivery_note_highlight.dart';
 import 'unknown_cargo_media_screen.dart';
-import '../core/waybill_intake_text.dart';
 import '../widgets/auto_refresh_state.dart';
 import 'package:flutter/material.dart';
 import '../core/waybill_intake_text.dart';
 import '../core/app_colors.dart';
 import '../core/app_language.dart';
 import '../core/cargo_ui_strings.dart';
+import '../core/cargo_result_recipient.dart';
 import '../core/cargo_tracking.dart';
 import '../core/route_catalog.dart';
 import '../core/shipment_period_labels.dart';
@@ -78,6 +78,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   bool _loadingUnknownRecipients = false;
   bool _searched = false;
   final Set<String> _selectedIds = <String>{};
+  final _expandedBoxes = <Object>{};
 
   String _t(String key) => AppStrings.get(widget.language, key);
   String _l(String korean) => CargoUiStrings.get(widget.language, korean);
@@ -149,12 +150,16 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   @override
   void didUpdateWidget(covariant ShipmentSearchBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.currentUser?.id != widget.currentUser?.id) {
+    if (oldWidget.currentUser?.id != widget.currentUser?.id ||
+        oldWidget.currentUser?.role != widget.currentUser?.role ||
+        oldWidget.isLoggedIn != widget.isLoggedIn) {
       _searchRequest++;
       _results = [];
+      _unknownRecipientRows = const [];
       _searched = false;
       _lastSearchKey = null;
       _selectedIds.clear();
+      _expandedBoxes.clear();
       _prefillMemberFields();
       _loadUnknownRecipientCargo();
       _loadFilterBatches();
@@ -191,7 +196,8 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
       final rows =
           await UnknownRecipientService.instance.listVisibleUnknownCargo();
       if (!mounted) return;
-      if (user.id != widget.currentUser?.id || (background && !canApplyAutoRefresh)) return;
+      if (user.id != widget.currentUser?.id || user.role != widget.currentUser?.role ||
+          !widget.isLoggedIn || (background && !canApplyAutoRefresh)) return;
       setState(() => _unknownRecipientRows = rows);
     } catch (error) {
       if (!mounted || background) return;
@@ -638,12 +644,16 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
         _results = dbRows;
         _searched = true;
         _lastSearchKey = key;
-        if (!background) _selectedIds.clear();
+        if (!background) {
+          _selectedIds.clear();
+          _expandedBoxes.clear();
+        }
       });
     } catch (error) {
       if (!mounted || background || request != _searchRequest) return;
       setState(() {
         _results = const [];
+        _expandedBoxes.clear();
         _searched = true;
         _selectedIds.clear();
       });
@@ -1080,11 +1090,23 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     );
   }
 
-  String _groupKey(Map<String, dynamic> r) =>
-      '${r['route'] ?? ''}|${r['shipment_year'] ?? ''}|${r['voyage'] ?? ''}';
+  (String, String, String) _groupKey(Map<String, dynamic> row) {
+    final route = '${row['route'] ?? ''}';
+    final year = '${row['shipment_year'] ?? ''}';
+    final voyage = '${row['voyage'] ?? ''}';
+    if (widget.currentUser?.role != UserRole.member)
+      return (route, year, voyage);
+    final yearNumber = RegExp(r'^(\d{4})(?:년)?$').firstMatch(year.trim());
+    return (
+      RouteCatalog.keyFor(route.trim()),
+      yearNumber?.group(1) ?? year.trim(),
+      cargoResultVoyageKey(voyage),
+    );
+  }
 
-  List<MapEntry<String, List<Map<String, dynamic>>>> _resultGroups() {
-    final map = <String, List<Map<String, dynamic>>>{};
+  List<MapEntry<(String, String, String), List<Map<String, dynamic>>>>
+  _resultGroups() {
+    final map = <(String, String, String), List<Map<String, dynamic>>>{};
     for (final row in _results) {
       map.putIfAbsent(_groupKey(row), () => <Map<String, dynamic>>[]).add(row);
     }
@@ -1204,20 +1226,6 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     return entries;
   }
 
-  void _toggleReceiptGroup(List<Map<String, dynamic>> rows) {
-    final ids = rows
-        .where((row) => !_isLookupOnly(row))
-        .map((r) => '${r['id']}')
-        .toSet();
-    setState(() {
-      if (ids.isNotEmpty && _selectedIds.containsAll(ids)) {
-        _selectedIds.removeAll(ids);
-      } else {
-        _selectedIds.addAll(ids);
-      }
-    });
-  }
-
   List<Widget> _groupedResultWidgets() {
     return _resultGroups().map((entry) {
       final rows = entry.value;
@@ -1261,15 +1269,141 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                 ],
               ),
             ),
-            ..._receiptGroups(rows).map((e) => _receiptResultCard(e.value)),
+            if (widget.currentUser?.role == UserRole.member)
+              ..._memberResultList(rows)
+            else
+              ..._receiptGroups(rows).map((e) => _receiptResultCard(e.value)),
           ],
         ),
       );
     }).toList();
   }
 
-  Widget _receiptResultCard(List<Map<String, dynamic>> rows) {
-    final first = rows.first;
+  Object _boxKey(Map<String, dynamic> row) => row['id']?.toString() ?? row;
+
+  Object _memberRecipientKey(Map<String, dynamic> row) {
+    if (row['invoice_suffix_match'] == true ||
+        row['company_match'] == true ||
+        row['recipient_unknown'] == true ||
+        [
+          'route',
+          'shipment_year',
+          'voyage',
+        ].any((k) => '${row[k] ?? ''}'.trim().isEmpty) ||
+        RegExp(
+          r'^(x+|[-?*]+|unknown)$',
+          caseSensitive: false,
+        ).hasMatch('${row['voyage']}'.trim())) {
+      return _boxKey(row);
+    }
+    return cargoResultRecipientKey(
+          row['consignee_name'],
+          row['consignee_phone'],
+        ) ??
+        _boxKey(row);
+  }
+
+  Iterable<Widget> _memberResultList(List<Map<String, dynamic>> rows) sync* {
+    final customers = <Object, Map<String, List<Map<String, dynamic>>>>{};
+    for (final receipt in _receiptGroups(rows)) {
+      for (final row in receipt.value) {
+        final customer = customers.putIfAbsent(
+          _memberRecipientKey(row),
+          () => {},
+        );
+        customer.putIfAbsent(receipt.key, () => []).add(row);
+      }
+    }
+    for (final customer in customers.values) {
+      final first = customer.values.first.first;
+      final name = '${first['consignee_name'] ?? ''}'.trim();
+      final phone = '${first['consignee_phone'] ?? ''}'.trim();
+      yield Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: 10,
+            children: [
+              Text(
+                name.isEmpty ? '-' : name,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(phone.isEmpty ? '-' : phone),
+            ],
+          ),
+        ),
+      );
+      for (final entry in customer.entries) {
+        // Show the recipient’s statement selection and total beside its first open box.
+        var showedReceipt = false;
+        for (final row in entry.value) {
+          final open = _expandedBoxes.contains(_boxKey(row));
+          final header = open && !showedReceipt
+              ? _receiptHeader(entry.value, row)
+              : null;
+          if (open) showedReceipt = true;
+          yield _boxSummary(row, receiptHeader: header);
+        }
+      }
+    }
+  }
+
+  Widget _boxSummary(Map<String, dynamic> row, {Widget? receiptHeader}) {
+    final id = _boxKey(row);
+    final open = _expandedBoxes.contains(id);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: open,
+          child: InkWell(
+            key: id is String ? ValueKey('cargo-summary-$id') : ObjectKey(id),
+            onTap: () => setState(() {
+              if (!_expandedBoxes.remove(id)) _expandedBoxes.add(id);
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 14,
+                      runSpacing: 2,
+                      children: [
+                        Text(
+                          '${_l('화물번호')} ${row['box_number'] ?? '-'}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        Text('${_l('송장번호')} ${row['invoice_number'] ?? '-'}'),
+                      ],
+                    ),
+                  ),
+                  Icon(open ? Icons.expand_less : Icons.expand_more, size: 20),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (receiptHeader != null) receiptHeader,
+        if (open) _shipmentCard(row),
+      ],
+    );
+  }
+
+  Widget _receiptResultCard(List<Map<String, dynamic>> rows) => Container(
+    margin: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+    decoration: BoxDecoration(
+      border: Border.all(color: const Color(0xFFD7DEE7)),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      children: [_receiptHeader(rows, rows.first), ...rows.map(_shipmentCard)],
+    ),
+  );
+
+  Widget _receiptHeader(List<Map<String, dynamic>> rows, Map<String,dynamic> first) {
     final normalRows = rows
         .where((row) => !_isLookupOnly(row))
         .toList(growable: false);
@@ -1286,106 +1420,94 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     );
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-      decoration: BoxDecoration(
-        border: Border.all(color: const Color(0xFFD7DEE7)),
-        borderRadius: BorderRadius.circular(10),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
+      decoration: const BoxDecoration(
+        color: Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
       ),
-      child: Column(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+          if (normalRows.isNotEmpty)
+            Checkbox(
+              value: all,
+              onChanged: (_) => _toggleGroup(normalRows),
+              visualDensity: VisualDensity.compact,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          Expanded(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (normalRows.isNotEmpty)
-                  Checkbox(
-                    value: all,
-                    onChanged: (_) => _toggleReceiptGroup(normalRows),
-                    visualDensity: VisualDensity.compact,
+                Text(
+                  '$name / ${company.isEmpty ? '-' : company}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.navyPrimary,
                   ),
-                Expanded(
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '$name / ${company.isEmpty ? '-' : company}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.navyPrimary,
-                        ),
-                      ),
-                      Text(
-                        phone.isEmpty ? '-' : phone,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.navyPrimary,
-                        ),
-                      ),
-                      Text.rich(
-                        TextSpan(children: [
-                          TextSpan(
-                            text: '${_l('영수번호/구획')}: ',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          TextSpan(
-                            text: receipt.isEmpty ? '-' : receipt,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.navyPrimary,
-                            ),
-                          ),
-                          const TextSpan(
-                            text: ' / ',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          TextSpan(
-                            text: _showZone ? (zone.isEmpty ? '-' : zone) : '-',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.navyPrimary,
-                            ),
-                          ),
-                        ]),
-                      ),
-                      Text.rich(
-                        TextSpan(children: [
-                          TextSpan(
-                            text: '${_l('총 개수')}: ',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          TextSpan(
-                            text: '$totalQty${_l('개')}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.navyPrimary,
-                            ),
-                          ),
-                        ]),
-                      ),
-                    ],
+                ),
+                Text(
+                  phone.isEmpty ? '-' : phone,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.navyPrimary,
                   ),
+                ),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                      text: '${_l('영수번호/구획')}: ',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    TextSpan(
+                      text: receipt.isEmpty ? '-' : receipt,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.navyPrimary,
+                      ),
+                    ),
+                    const TextSpan(
+                      text: ' / ',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    TextSpan(
+                      text: _showZone ? (zone.isEmpty ? '-' : zone) : '-',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.navyPrimary,
+                      ),
+                    ),
+                  ]),
+                ),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                      text: '${_l('총 개수')}: ',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    TextSpan(
+                      text: '$totalQty${_l('개')}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.navyPrimary,
+                      ),
+                    ),
+                  ]),
                 ),
               ],
             ),
           ),
-          ...rows.map(_shipmentCard),
         ],
       ),
     );
