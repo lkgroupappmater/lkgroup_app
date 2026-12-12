@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:lkgroup_app/core/app_language.dart';
+import 'package:lkgroup_app/core/cargo_result_recipient.dart';
 import 'package:lkgroup_app/services/company_verification_service.dart';
 import 'package:lkgroup_app/widgets/company_verification.dart';
 import 'package:lkgroup_app/widgets/member_cargo_contacts.dart';
@@ -87,15 +88,41 @@ void main() {
     expect(calls.any((r) => r.url.path.endsWith('search_shipments_by_invoice_suffix')), isFalse);
   });
 
-  testWidgets('cargo cards show the warehouse date for each box, including masked results', (tester) async {
+  test('only complete recipient identity groups cargo', () {
+    const local = '02055550101';
+    expect(cargoResultRecipientKey('Test Recipient', local),
+      cargoResultRecipientKey('Test   RECIPIENT', '00856 20 55550101'));
+    for (final name in ['Q***', 'R•••', '수취인 불명', 'unknown', '-']) {
+      expect(cargoResultRecipientKey(name, local), isNull);
+    }
+    for (final phone in ['1234567', '020****0101', '0205555010112345']) {
+      expect(cargoResultRecipientKey('Test Recipient', phone), isNull);
+    }
+  });
+
+  testWidgets('cargo summaries group by trip and full recipient, and expand per box', (tester) async {
     const trip = {'route': '한국->라오스 해상', 'shipment_year': 2026, 'voyage': '01'};
     responses['search_shipments_for_current_user'] = [
-      {...trip, 'id': 1, 'box_number': 'QA-01', 'received_at': '2026-01-31'},
+      {...trip, 'id': 1, 'box_number': 'QA-01', 'invoice_number': 'TEST-WB-01',
+        'consignee_name': 'Test Receiver', 'consignee_phone': '020-5555-0101',
+        'quantity': 2, 'received_at': '2026-01-31'},
+      {...trip, 'id': 3, 'box_number': 'QA-03', 'invoice_number': 'TEST-WB-03',
+        'consignee_name': 'Test Receiver', 'consignee_phone': '+856 20 55550101',
+        'receipt_number': 'LKS 02'},
+      {...trip, 'id': 5, 'box_number': 'QA-05', 'invoice_number': 'TEST-WB-05',
+        'consignee_name': 'Other Test Receiver', 'consignee_phone': '020-5555-0102',
+        'quantity': 4},
+      {...trip, 'id': 6, 'voyage': '02', 'box_number': 'QA-06',
+        'consignee_name': 'Test Receiver', 'consignee_phone': '02055550101'},
     ];
     responses['lookup_member_contact_cargo'] = [
       {...trip, 'id': 2, 'box_number': 'QA-02', 'contact_lookup': true,
         'invoice_suffix_match': true, 'direct_hit': false, 'received_at': null,
+        'invoice_number': '••••', 'consignee_name': 'Q***', 'consignee_phone': '••••0101',
         'created_at': '2026-02-01T00:00:00Z'},
+      {...trip, 'id': 4, 'box_number': 'QA-04', 'contact_lookup': true,
+        'invoice_suffix_match': true, 'direct_hit': false, 'invoice_number': '••••',
+        'consignee_name': 'Q***', 'consignee_phone': '••••0101'},
     ];
     responses['member_cargo_voyage_dates'] = [
       {'route':trip['route'],'year':'2026','voyage':'01','listed':true,
@@ -112,6 +139,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ElevatedButton, 'Search Cargo'));
     await tester.pumpAndSettle();
+    Finder summary(int id) => find.byKey(ValueKey('cargo-summary-$id'));
+    for (final id in [1, 2, 3, 4, 5, 6]) {
+      expect(summary(id), findsOneWidget);
+    }
+    expect(find.textContaining('TEST-WB-03'), findsOneWidget);
+    expect(find.text('Test Receiver'), findsNWidgets(2));
+    expect(find.text('Q***'), findsNWidgets(2));
+    expect(find.text('Warehouse receipt date'), findsNothing);
+    final beforeExpand = calls.length;
+    await tester.tap(summary(1));
+    await tester.pumpAndSettle();
+    expect(find.text('Warehouse receipt date'), findsOneWidget);
+    expect(find.text('Not recorded'), findsNothing);
+    expect(find.text('Total Quantity: 6 item(s)', findRichText: true), findsNothing);
+    expect(find.text('Total Quantity: 2 item(s)', findRichText: true), findsOneWidget);
+    await tester.ensureVisible(summary(2));
+    await tester.tap(summary(2));
+    await tester.pumpAndSettle();
+    expect(calls.length, beforeExpand);
     expect(find.text('Warehouse receipt date'), findsNWidgets(2));
     expect(find.text('2026-01-31'), findsOneWidget);
     expect(find.text('Not recorded'), findsOneWidget);
@@ -120,8 +166,18 @@ void main() {
     expect(find.text('Estimated dispatch in Laos'), findsNWidgets(2));
     expect(find.text('2026-02-17'), findsNWidgets(2));
     final dates = calls.singleWhere((request)=>request.url.path.endsWith('member_cargo_voyage_dates'));
-    expect((jsonDecode(dates.body)['p_trips'] as List).length, 1);
+    expect((jsonDecode(dates.body)['p_trips'] as List).length, 2);
     expect(find.textContaining('2026-02-01'), findsNothing);
+    await tester.ensureVisible(summary(1));
+    await tester.tap(summary(1));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-01-31'), findsNothing);
+    expect(find.text('Not recorded'), findsOneWidget);
+    final search = find.widgetWithText(ElevatedButton, 'Search Cargo');
+    await tester.ensureVisible(search);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.text('Warehouse receipt date'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

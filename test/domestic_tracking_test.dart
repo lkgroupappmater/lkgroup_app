@@ -266,6 +266,131 @@ void main() {
     expect(DomesticTrackingService.isAnsCandidate('1234567890123'), isTrue);
     expect(DomesticTrackingService.detectCarrier('VTE123'), isNull);
   });
+  testWidgets('customer sees compact waybills by recipient and trip and opens only selected details', (tester) async {
+    tester.view.physicalSize = const Size(1000, 3200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, dynamic> parcel(String id, {String voyage = '08', String route = 'sea',
+        int year = 2026, String phone = '02012345678', bool masked = false}) {
+      final statement = {'route': route, 'shipment_year': year, 'voyage': voyage, 'receipt_number': 'R-$id'};
+      return {
+        'id': id, 'group_key': 'statement:$id', 'statement': statement,
+        'cargo': {...statement, 'box_number': 'BOX-$id'},
+        'carrier_name': 'HAL', 'tracking_number': 'TRACK-$id',
+        'receiver_name': masked ? 'Sa**' : 'Sample', 'receiver_phone': phone,
+        'recipient_masked': masked, 'status': 'in_transit',
+        'delivery_kind': 'province', 'service_kind': 'domestic',
+        'origin': '', 'destination': '', 'events': [
+          {'occurred_at': '2026-09-01T04:32:00Z', 'status': 'in_transit',
+            'description': 'Scan $id', 'source': 'carrier', 'location': ''},
+        ],
+      };
+    }
+
+    final rows = [
+      parcel('a'), parcel('b', phone: '+856 20 1234 5678'),
+      parcel('voyage', voyage: '09'), parcel('route', route: 'air'),
+      parcel('year', year: 2025), parcel('other', phone: '02087654321'),
+      parcel('masked1', masked: true, phone: '020 **** 1234'),
+      parcel('masked2', masked: true, phone: '020 **** 1234'),
+      {...parcel('masked3', masked: true, phone: '020 **** 1234'),
+        'group_key': 'statement:masked1', 'receiver_name': 'Lo**'},
+      {...parcel('masked4', masked: true, phone: '020 **** 9876'),
+        'group_key': 'statement:masked1'},
+      {...parcel('photo'), 'is_reference_photo': true, 'photo_restricted': true},
+    ];
+    final requests = <String>[];
+    await tester.pumpWidget(MaterialApp(home: DomesticTrackingScreen(
+      language: AppLanguage.english,
+      user: const AppUser(id: 'customer', role: UserRole.member),
+      loadFilterBatches: () async => [],
+      callApi: (action, body) async {
+        requests.add(action);
+        return {'parcels': rows, 'has_more': false};
+      },
+    )));
+    await tester.pumpAndSettle();
+    final search = find.text(domesticText(AppLanguage.english, 'search'));
+    await tester.enterText(find.byType(TextField).first, 'R-a');
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+
+    Finder group(String id) => find.byKey(ValueKey('domestic-customer-group-$id'));
+    Finder summary(String id) => find.byKey(ValueKey('domestic-summary-$id'));
+    for (final id in ['a', 'voyage', 'route', 'year', 'other', 'masked1', 'masked2', 'masked3', 'masked4']) {
+      expect(group(id), findsOneWidget);
+    }
+    expect(find.descendant(of: group('masked3'), matching: find.textContaining('Lo** · 020 **** 1234')), findsOneWidget);
+    expect(find.descendant(of: group('masked4'), matching: find.textContaining('Sa** · 020 **** 9876')), findsOneWidget);
+    for (final id in ['a', 'b', 'photo']) {
+      expect(find.descendant(of: group('a'), matching: summary(id)), findsOneWidget);
+    }
+    expect(find.textContaining('BOX-a'), findsOneWidget);
+    expect(find.textContaining('TRACK-b'), findsOneWidget);
+    expect(find.text('Scan a'), findsNothing);
+    expect(find.text('Scan b'), findsNothing);
+    await tester.tap(summary('a'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan a'), findsOneWidget);
+    expect(find.text('Scan b'), findsNothing);
+    await tester.tap(summary('photo'));
+    await tester.pumpAndSettle();
+    expect(find.text(domesticText(AppLanguage.english, 'restricted')), findsOneWidget);
+    await tester.tap(summary('a'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan a'), findsNothing);
+    expect(requests, ['statement_lookup']);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.text(domesticText(AppLanguage.english, 'restricted')), findsNothing);
+    expect(requests, ['statement_lookup', 'statement_lookup']);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('same-account role or view changes discard previous rows and late responses', (tester) async {
+    tester.view.physicalSize = const Size(1000, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final pending = Completer<Map<String, dynamic>>();
+    Map<String, dynamic> row(String n) => {
+      'carrier_name': 'HAL', 'tracking_number': n, 'delivery_kind': 'province',
+      'service_kind': 'domestic', 'status': 'in_transit', 'origin': '', 'destination': '',
+      'recipient_masked': true, 'events': [
+        {'occurred_at': '2026-09-01T04:32:00Z', 'status': 'in_transit',
+          'description': 'Scan $n', 'source': 'carrier', 'location': ''},
+      ],
+    };
+    Future<void> view(UserRole role, {bool manage = false}) async {
+      await tester.pumpWidget(MaterialApp(home: DomesticTrackingScreen(
+        language: AppLanguage.english, user: AppUser(id: 'same-user', role: role), manage: manage,
+        loadFilterBatches: () async => [],
+        callApi: (action, body) async => role == UserRole.admin
+            ? await pending.future : {'parcels': [row('Public-one'), row('Public-two')]},
+      )));
+      await tester.pump();
+    }
+    await view(UserRole.admin);
+    await tester.enterText(find.byType(TextField).first, 'Private receipt');
+    await tester.tap(find.text(domesticText(AppLanguage.english, 'search')));
+    await tester.pump();
+    await view(UserRole.member);
+    pending.complete({'parcels': [row('Prior-role')]});
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Prior-role'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, 'Receipt');
+    await tester.tap(find.text(domesticText(AppLanguage.english, 'search')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HAL · Public-one'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan Public-one'), findsOneWidget);
+    expect(find.text('Scan Public-two'), findsNothing);
+    await view(UserRole.member, manage: true);
+    expect(find.textContaining('Public-one'), findsNothing);
+    expect(find.textContaining('Public-two'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('customer search begins with a statement and transport filters, without carrier names', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: DomesticTrackingScreen(
       language: AppLanguage.korean, user: AppUser(id: 'test', role: UserRole.member))));

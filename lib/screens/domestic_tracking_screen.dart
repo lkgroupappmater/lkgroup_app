@@ -1,3 +1,4 @@
+import '../core/cargo_result_recipient.dart';
 import '../core/shipment_period_labels.dart';
 import 'waybill_intake_screen.dart';
 import '../services/waybill_intake_service.dart';
@@ -16,7 +17,7 @@ import '../models/app_user.dart';
 import '../services/domestic_tracking_service.dart';
 import '../services/shipment_filter_options_service.dart';
 
-class DomesticTrackingScreen extends StatefulWidget {
+class DomesticTrackingScreen extends StatelessWidget {
   const DomesticTrackingScreen({
     super.key,
     required this.language,
@@ -31,10 +32,26 @@ class DomesticTrackingScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)? callApi;
   final Future<List<ShipmentBatchOption>> Function()? loadFilterBatches;
   @override
-  State<DomesticTrackingScreen> createState() => _DomesticTrackingScreenState();
+  Widget build(BuildContext context) => _DomesticTrackingSession(
+    key: ValueKey((user?.id, user?.role, manage)), screen: this,
+  );
 }
 
-class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with SharedUiTextState {
+// Dispose cached rows, controls and outstanding responses when the view's
+// authorization changes, including a role change on the same account.
+class _DomesticTrackingSession extends StatefulWidget {
+  const _DomesticTrackingSession({required super.key, required this.screen});
+  final DomesticTrackingScreen screen;
+  AppLanguage get language => screen.language;
+  AppUser? get user => screen.user;
+  bool get manage => screen.manage;
+  Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)? get callApi => screen.callApi;
+  Future<List<ShipmentBatchOption>> Function()? get loadFilterBatches => screen.loadFilterBatches;
+  @override
+  State<_DomesticTrackingSession> createState() => _DomesticTrackingScreenState();
+}
+
+class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with SharedUiTextState {
   final _number = TextEditingController();
   String _carrier = '', _queryType = 'statement';
   String _route = '', _year = '', _voyage = '';
@@ -47,7 +64,8 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
   int _page = 0;
   String? _message;
   List<Map<String, dynamic>> _rows = [];
-  final Set<String> _expandedHistory = {};
+  final Set<Object> _expandedHistory = {};
+  final Set<Object> _expandedParcels = {};
   String? _owner;
   bool get _valid => mounted && widget.user?.id == _owner && (widget.callApi != null || DomesticTrackingService.currentUserId == _owner);
   String t(String k) => domesticText(widget.language, k);
@@ -62,15 +80,6 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
     _owner = widget.user?.id;
     if (widget.manage && isOperator) _list();
     if (widget.user != null) _loadFilters();
-  }
-
-  @override
-  void didUpdateWidget(covariant DomesticTrackingScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.user?.id != widget.user?.id) {
-      _rows = []; _submitted = {}; _resolvedLink = null; _expandedHistory.clear(); _more = false; _page = 0;
-      _owner = widget.user?.id;
-    }
   }
 
   Future<void> _loadFilters() async {
@@ -109,6 +118,8 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
       final data = await (widget.callApi?.call(action, {...args, 'grouped': true}) ?? DomesticTrackingService.call(action, {...args, 'grouped': true}));
       if (!_valid || requestOwner != _owner) return;
       setState(() {
+        _expandedParcels.removeWhere((id) => id is! String);
+        _expandedHistory.removeWhere((id) => id is! String);
         _rows = (data['parcels'] as List)
             .map((x) => Map<String, dynamic>.from(x))
             .toList();
@@ -135,6 +146,8 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
       return _loadPage();
     }
     _page = 0;
+    _expandedParcels.clear();
+    if (!isOperator) _expandedHistory.clear();
     _mode = _queryType == 'tracking' ? 'lookup' : _queryType == 'statement' ? 'statement_lookup' : 'reference_lookup';
     _submitted = _queryType == 'tracking' ? {'carrier': _carrier, 'tracking_number': _number.text}
       : _queryType == 'statement' ? {'statement_number': _number.text.trim(), 'route': _route, 'shipment_year': _year, 'voyage': _voyage}
@@ -305,6 +318,8 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
                             ? null
                             : () {
                                 _page--;
+                                _expandedParcels.clear();
+                                if (!isOperator) _expandedHistory.clear();
                                 _loadPage();
                               },
                         child: Text(t('prev')),
@@ -315,6 +330,8 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
                             ? null
                             : () {
                                 _page++;
+                                _expandedParcels.clear();
+                                if (!isOperator) _expandedHistory.clear();
                                 _loadPage();
                               },
                         child: Text(t('more')),
@@ -357,6 +374,7 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
     ]);
   }
   List<Widget> _groups() {
+    if (!isOperator && !widget.manage) return _customerGroups();
     final groups = <String, List<Map<String, dynamic>>>{};
     for (final row in _rows) {
       final key = '${row['group_key'] ?? row['id']}';
@@ -387,6 +405,97 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
     }).toList();
   }
 
+  Object _parcelIdentity(Map<String, dynamic> row) {
+    final id = row['id']?.toString().trim();
+    return id == null || id.isEmpty ? row : id;
+  }
+
+  Key _parcelWidgetKey(String prefix, Object id) =>
+      id is String ? ValueKey('$prefix-$id') : ValueKey((prefix, id));
+
+  // Only complete, unmasked customer identities can join different statements.
+  // Otherwise keep the group within the exact link supplied by the tracking API.
+  List<Widget> _customerGroups() {
+    final groups = <(String, String, String, (String, String)?, Object?), List<Map<String, dynamic>>>{};
+    for (final row in _rows) {
+      final link = row['statement'] ?? row['cargo'];
+      final route = link is Map ? '${link['route'] ?? ''}'.trim() : '';
+      final year = link is Map ? '${link['shipment_year'] ?? ''}'.trim() : '';
+      final voyage = link is Map ? '${link['voyage'] ?? ''}'.trim() : '';
+      final identity = row['recipient_masked'] == false
+          ? cargoResultRecipientKey(row['receiver_name'], row['receiver_phone']) : null;
+      final trusted = identity != null && route.isNotEmpty && year.isNotEmpty && voyage.isNotEmpty;
+      final group = row['group_key']?.toString().trim();
+      final fallback = group != null && group.isNotEmpty
+          ? (group, row['receiver_name']?.toString().trim(), row['receiver_phone']?.toString().trim())
+          : _parcelIdentity(row);
+      final key = (RouteCatalog.keyFor(route), year, voyage, identity, trusted ? null : fallback);
+      (groups[key] ??= []).add(row);
+    }
+    return groups.values.map((rows) {
+      final first = rows.first;
+      final link = first['statement'] ?? first['cargo'];
+      final trip = link is Map ? [
+        RouteCatalog.localizedLabel('${link['route'] ?? ''}', widget.language),
+        ShipmentPeriodLabels.year(link['shipment_year'], widget.language),
+        ShipmentPeriodLabels.voyage(link['voyage'], widget.language),
+      ].where((s) => s.isNotEmpty).join(' · ') : '';
+      final count = rows.where((row) => row['is_reference_photo'] != true).length;
+      final tripAndCount = [if (trip.isNotEmpty) trip, "${t('waybillCount')}: $count"].join(' · ');
+      final recipient = [first['receiver_name'], first['receiver_phone']]
+          .whereType<String>().where((s) => s.trim().isNotEmpty).join(' · ');
+      return Card(
+        key: _parcelWidgetKey('domestic-customer-group', _parcelIdentity(first)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+            child: Text([if (recipient.isNotEmpty) recipient, tripAndCount].join('\n'),
+              style: Theme.of(context).textTheme.titleSmall)),
+          for (final row in rows) _customerParcel(row),
+        ]),
+      );
+    }).toList();
+  }
+
+  Widget _customerParcel(Map<String, dynamic> row) {
+    final id = _parcelIdentity(row);
+    final open = _expandedParcels.contains(id);
+    final photoOnly = row['is_reference_photo'] == true;
+    final cargo = row['cargo'];
+    final statement = row['statement'] ?? cargo;
+    final reference = row['reference_number'];
+    final receipt = statement is Map ? statement['receipt_number'] : null;
+    final box = cargo is Map ? cargo['box_number'] : null;
+    final summary = [
+      if (receipt != null && '$receipt'.isNotEmpty) "${t('statementNumber')}: $receipt",
+      if (reference != null && '$reference'.isNotEmpty) "${t('${row['reference_type']}')}: $reference",
+      if (box != null && '$box'.isNotEmpty) "${intakeText(widget.language, 'box')}: $box",
+      if (!photoOnly && row['status'] != null) t(row['status']),
+    ];
+    final title = photoOnly ? t('photo') : [row['carrier_name'], row['tracking_number']]
+        .whereType<String>().where((s) => s.isNotEmpty).join(' · ');
+    final photos = (row['photo_urls'] as List? ?? [if (row['photo_url'] != null) row['photo_url']]).whereType<String>();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Semantics(expanded: open, child: ListTile(
+        key: _parcelWidgetKey('domestic-summary', id),
+        dense: true,
+        title: Text(title),
+        subtitle: summary.isEmpty ? null : Text(summary.join(' · ')),
+        trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+        onTap: () => setState(() {
+          if (open) { _expandedParcels.remove(id); } else { _expandedParcels.add(id); }
+        }),
+      )),
+      if (open) Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (statement == null && reference == null) Text(t('linkLegacy')),
+          if (!photoOnly) _card(row),
+          Text(t('photo'), style: Theme.of(context).textTheme.titleSmall),
+          if (photos.isEmpty) Text(t(row['photo_restricted'] == true ? 'restricted' : 'noPhoto')),
+          Wrap(spacing: 12, runSpacing: 12, children: photos.map(_photoView).toList()),
+        ])),
+    ]);
+  }
+
   Widget _photoView(String url) => InkWell(
     onTap: () => showDialog<void>(context: context, builder: (dialogContext) => Dialog(child: Stack(children: [
       InteractiveViewer(child: Image.network(url, errorBuilder: (_, __, ___) => Text(t('REQUEST_FAILED')))),
@@ -405,7 +514,8 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
         ? t('failed')
         : null;
     final events = (r['events'] as List? ?? []).cast<Map>();
-    final expanded = _expandedHistory.contains('${r['id']}');
+    final id = _parcelIdentity(r);
+    final expanded = _expandedHistory.contains(id);
     final displayedEvents = expanded ? events.reversed : events.take(1);
     final cargo = r['cargo'];
     return Card(
@@ -488,7 +598,7 @@ class _DomesticTrackingScreenState extends State<DomesticTrackingScreen> with Sh
               ],
             ),
             Text(t(expanded ? 'history' : 'latestEvent'), style: Theme.of(context).textTheme.titleMedium),
-            if(events.length>1) TextButton(key:ValueKey('domestic-history-${r['id']}'),onPressed:()=>setState((){if(expanded){_expandedHistory.remove('${r['id']}');}else{_expandedHistory.add('${r['id']}');}}),child:Text(t(expanded?'collapseHistory':'expandHistory'))),
+            if(events.length>1) TextButton(key:_parcelWidgetKey('domestic-history', id),onPressed:()=>setState((){if(expanded){_expandedHistory.remove(id);}else{_expandedHistory.add(id);}}),child:Text(t(expanded?'collapseHistory':'expandHistory'))),
             Text(t('timezone'), style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 8),
             if (events.isEmpty) Text(t('noEvents')),
