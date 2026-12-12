@@ -12,7 +12,7 @@ const ref={route:'한국->라오스 해상',shipment_year:2026,voyage:'08',recei
 const cargo=(n,extra={})=>({id:n,...ref,invoice_number:'SUPPLIER-1',box_number:`S-TEST-${n}`,customer_id:'user',consignee_name:'Customer',consignee_phone:'2012345678',...extra});
 const parcel=(n,extra={})=>({id:id(n),carrier:'ANS',tracking_number:`TEST0000${n}`,link_scope:'cargo',shipment_id:1,delivery_kind:'province',service_kind:'domestic',events:[],photo_path:'photo.jpg',status:'registered',created_by:'user',updated_at:'2026-09-17T00:00:00Z',created_at:`2026-09-17T00:00:${String(n%60).padStart(2,'0')}Z`,checked_at:new Date(Date.now()+600000).toISOString(),...extra});
 const direct=(n,extra={})=>parcel(n,{shipment_id:null,link_scope:'statement',link_route:ref.route,link_year:2026,link_voyage:'08',link_receipt_number:'LKS 03',...extra});
-function setup({role='member',companyApproved=[],active=true,authenticated=true,rate=true,shipments=[],parcels=[],uploadFailure=0,fetchTracking=async()=>({events:[],status:'accepted',origin:'',destination:''})}={}){
+function setup({role='member',contactGroups=[],onContactLookup=()=>{},companyApproved=[],active=true,authenticated=true,rate=true,shipments=[],parcels=[],uploadFailure=0,fetchTracking=async()=>({events:[],status:'accepted',origin:'',destination:''})}={}){
  let handler,mutations=0,signed=0;const uploaded=[],removed=[];const data={domestic_parcel_removals:[],shipments:structuredClone(shipments),domestic_parcels:structuredClone(parcels)};
  const profile={id:'user',role,approval_status:active?'approved':'pending',deletion_status:null,name:'User',phone:'2099999999'};
  const activeCargo=r=>!r.deleted_at&&!r.deletion_requested_at;
@@ -36,6 +36,9 @@ function setup({role='member',companyApproved=[],active=true,authenticated=true,
   storage:{from:()=>({async createSignedUrl(path){signed++;return {data:{signedUrl:'https://signed.test/'+path}}},async upload(path){if(uploadFailure===uploaded.length+1)return {error:{code:'upload'}};uploaded.push(path);return {data:{}}},async remove(paths){removed.push(...paths);return {data:{}}}})},
   from(table){return table==='profiles'?query(table,[profile]):query(table)},
   rpc(name,args){
+   if(name==='domestic_contact_parcel_groups'){
+    onContactLookup(args);return Promise.resolve({data:structuredClone(contactGroups)});
+   }
    if(name==='manage_domestic_parcels')return Promise.resolve({data:{deleted_ids:args.p_parcels.map(r=>r.id),parcels:[]}});
    if(name==='member_company_shipment_ids'){assert.equal(args.p_owner,'user');return Promise.resolve({data:args.p_ids.filter(id=>companyApproved.includes(id))});}
    if(name==='consume_domestic_tracking_limit')return Promise.resolve({data:rate});
@@ -252,4 +255,28 @@ test('company approval does not expose mixed-owner statement or shared photos',a
  const api=setup({companyApproved:[1],shipments:[cargo(1,{customer_id:'other'}),cargo(2,{customer_id:'other'})],parcels:[direct(1),parcel(2,{photo_path:path,photo_paths:[path]}),parcel(3,{shipment_id:2,photo_path:path,photo_paths:[path]})]});
  const result=await api.call({action:'statement_lookup',...ref});
  assert.deepEqual(result.body.parcels.map(p=>p.id),[id(2)]);assert.deepEqual(result.body.parcels[0].photo_urls,[]);assert.equal(api.signed,0);
+});
+
+test('contact search uses the authenticated owner, bounded pages, and never returns a masked result',async()=>{
+ const groups=[{group_key:'one',parcel_ids:[id(1),id(2)]}];
+ const calls=[];
+ const api=setup({contactGroups:groups,onContactLookup:args=>calls.push(args),
+  parcels:[parcel(1),parcel(2,{shipment_id:2})],
+  shipments:[cargo(1),cargo(2,{customer_id:'other',consignee_name:'Other'})]});
+ for(const body of [{},{name:'a'},{name:'%%'},{phone:'123'},{phone:'9999bad'},{phone:'1234567890123456'},{name:'Alpha',page:-1}])
+  assert.equal((await api.call({action:'contact_lookup',...body})).body.error,'INVALID_CONTACT_SEARCH');
+ assert.equal((await api.call({action:'contact_lookup',name:'Alpha',shipment_year:'199x'})).body.error,'INVALID_YEAR');
+ assert.equal(calls.length,0);
+ const result=await api.call({action:'contact_lookup',p_owner:'other',user_id:'other',name:'  Sample  ',
+  phone:'+856 (20) 1111-2222',route:'A',shipment_year:'2026',voyage:'08',page:1,grouped:true});
+ assert.deepEqual({...calls[0]},{p_owner:'user',p_name:'Sample',p_phone:'+856 (20) 1111-2222',p_route:'A',p_year:2026,p_voyage:'08',p_page:1});
+ assert.equal(result.status,200);assert.equal(result.body.has_more,false);assert.equal(result.body.group_count,1);
+ assert.deepEqual(result.body.parcels.map(r=>r.id),[id(1)]);
+ assert.equal(api.signed,1);assert.equal(result.body.parcels[0].recipient_masked,false);
+ for(const cfg of [{authenticated:false},{active:false},{rate:false}]){
+  const denied=setup({...cfg,onContactLookup:()=>assert.fail('unexpected contact lookup')});
+  assert.ok([401,403,429].includes((await denied.call({action:'contact_lookup',phone:'5555'})).status));
+ }
+ const big=setup({role:'staff',contactGroups:[{parcel_ids:Array(201).fill(id(1))}]});
+ assert.equal((await big.call({action:'contact_lookup',name:'Sample'})).body.error,'NARROW_SEARCH');
 });

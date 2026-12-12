@@ -176,6 +176,32 @@ Deno.serve(async req=>{
    const rows=groups.slice(0,10).flatMap((g:any)=>g.parcels);must(rows.length<=1000,'NARROW_SEARCH');
    return json(200,{parcels:await present(rows),has_more:groups.length>10,group_count:Math.min(groups.length,10)});
   }
+  if(b.action==='contact_lookup'){
+   const name=text(b.name,160),phone=text(b.phone,40);
+   must(name||phone,'INVALID_CONTACT_SEARCH');
+   if(name)must(Array.from(name.replace(/\s/g,'')).length>=2 && /[\p{L}\p{N}]/u.test(name),'INVALID_CONTACT_SEARCH');
+   if(phone)must(/^\+?[0-9 ().-]+$/.test(phone) && /^[0-9]{4,15}$/.test(phone.replace(/\D/g,'')),'INVALID_CONTACT_SEARCH');
+   const route=text(b.route,160),voyage=text(b.voyage,40);
+   const year=b.shipment_year==null||b.shipment_year===''?null:Number(b.shipment_year);
+   must(year===null||Number.isInteger(year)&&year>=1900&&year<=2200,'INVALID_YEAR');
+   const page=Number(b.page??0);
+   must(Number.isInteger(page)&&page>=0&&page<=10000,'INVALID_CONTACT_SEARCH');
+   const groups=dbResult(await db.rpc('domestic_contact_parcel_groups',{
+    p_owner:user.id,p_name:name,p_phone:phone,p_route:route||null,p_year:year,p_voyage:voyage||null,p_page:page
+   }));
+   const ids=groups.slice(0,10).flatMap((group:any)=>group.parcel_ids);
+   must(ids.length<=200,'NARROW_SEARCH');
+   const byId=new Map<string,any>();
+   for(let offset=0;offset<ids.length;offset+=50){
+    const batch=dbResult(await db.from('domestic_parcels').select('*').in('id',ids.slice(offset,offset+50)));
+    for(const row of batch)byId.set(row.id,row);
+   }
+   const rows=ids.map((id:string)=>byId.get(id)).filter(Boolean);
+   // Recheck current access when serializing. A concurrent reassignment must
+   // never turn a member's contact query into a masked tracking-number lookup.
+   const parcels=(await present(rows)).filter((row:any)=>!row.recipient_masked);
+   return json(200,{parcels,has_more:groups.length>10,group_count:new Set(parcels.map((row:any)=>row.group_key)).size});
+  }
   if(b.action==='statement_resolve'){
    must(operator,'FORBIDDEN',403);
    const result=await resolveStatement(b);
