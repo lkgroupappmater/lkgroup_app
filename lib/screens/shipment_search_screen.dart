@@ -1380,7 +1380,10 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                       ],
                     ),
                   ),
-                  Icon(open ? Icons.expand_less : Icons.expand_more, size: 20),
+                  RotatedBox(
+                    quarterTurns: open ? 2 : 0,
+                    child: const Icon(Icons.expand_more_rounded, size: 20),
+                  ),
                 ],
               ),
             ),

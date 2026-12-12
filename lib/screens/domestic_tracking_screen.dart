@@ -480,7 +480,10 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
         dense: true,
         title: Text(title),
         subtitle: summary.isEmpty ? null : Text(summary.join(' · ')),
-        trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+        trailing: RotatedBox(
+          quarterTurns: open ? 2 : 0,
+          child: const Icon(Icons.expand_more_rounded),
+        ),
         onTap: () => setState(() {
           if (open) { _expandedParcels.remove(id); } else { _expandedParcels.add(id); }
         }),
