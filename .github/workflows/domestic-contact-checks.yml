@@ -1,0 +1,31 @@
+name: Domestic contact search
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/domestic-contact-checks.yml'
+      - 'supabase/functions/domestic-tracking/**'
+      - 'supabase/migrations/*domestic_contact_lookup.sql'
+      - 'tests/domestic-contact-sql.test.mjs'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/domestic-contact-checks.yml'
+      - 'supabase/functions/domestic-tracking/**'
+      - 'supabase/migrations/*domestic_contact_lookup.sql'
+      - 'tests/domestic-contact-sql.test.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contact-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.5.10
+      - run: node --test supabase/functions/domestic-tracking/*.test.mjs tests/domestic-contact-sql.test.mjs
