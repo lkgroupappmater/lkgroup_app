@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../widgets/auto_refresh_state.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -171,10 +172,8 @@ class _DashboardHomeBodyState extends State<DashboardHomeBody> with AutoRefreshS
   Future<void> _loadContent({bool background = false}) async {
     final request = ++_contentRequest;
     final language = widget.language;
+    if (_isManager) unawaited(ContentService.retryMissingTranslations());
     try {
-      if (_isManager && !background) {
-        await ContentService.backfillMissingTranslations();
-      }
       final results = await Future.wait<dynamic>(<Future<dynamic>>[
         ContentService.fetchSchedules(language: widget.language),
         ContentService.fetchNotices(language: widget.language),

@@ -176,6 +176,14 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
         ? '2026년'
         : _text(existing!, 'year');
 
+    // Keep the original DB value even for years entered from the web as digits.
+    final yearChoices = <String>[
+      year,
+      for (final option in const ['2026년', '2027년', '2028년'])
+        if (_yearLabel(option) != _yearLabel(year)) option,
+    ]..sort();
+    final routeChoices = {...RouteCatalog.routes, route};
+
     final attachments = contentAttachments(existing?['attachments']);
     bool mediaBusy = false;
     bool saving = false;
@@ -196,7 +204,7 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                   DropdownButtonFormField<String>(
                     initialValue: route,
                     decoration: InputDecoration(labelText: _u('운송 경로')),
-                    items: RouteCatalog.routes
+                    items: routeChoices
                         .map((e) => DropdownMenuItem(
                               value: e,
                               child: Text(RouteCatalog.localizedLabel(
@@ -210,7 +218,7 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                   DropdownButtonFormField<String>(
                     initialValue: year,
                     decoration: InputDecoration(labelText: _u('년도')),
-                    items: const ['2026년', '2027년', '2028년']
+                    items: yearChoices
                         .map((e) => DropdownMenuItem(
                               value: e,
                               child: Text(_yearLabel(e)),
@@ -257,7 +265,7 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                       helperText: _u('20260903으로 입력해도 작성 시 2026-09-03으로 자동 변환됩니다.'),
                     ),
                     validator: (v) => _validation(
-                      FormValidators.date(v, required: true),
+                      FormValidators.date(v),
                     ),
                   ),
                   TextFormField(
@@ -269,7 +277,7 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                       helperText: _u('YYYY-MM-DD 또는 YYYYMMDD 형식'),
                     ),
                     validator: (v) => _validation(
-                      FormValidators.date(v, required: true),
+                      FormValidators.date(v),
                     ),
                   ),
                   if (ScheduleService.isLaosBound(route))
@@ -349,8 +357,8 @@ class _ScheduleManagementScreenState extends State<ScheduleManagementScreen> wit
                   'voyage': voyage.text.trim(),
                   'origin': from.text.trim(),
                   'destination': to.text.trim(),
-                  'booking_close_date': FormValidators.normalizeDate(close.text),
-                  'estimated_arrival_date': FormValidators.normalizeDate(eta.text),
+                  'booking_close_date': close.text.trim().isEmpty ? null : FormValidators.normalizeDate(close.text),
+                  'estimated_arrival_date': eta.text.trim().isEmpty ? null : FormValidators.normalizeDate(eta.text),
                   if (ScheduleService.isLaosBound(route))
                     for (final entry in milestoneDates.entries)
                       entry.key: entry.value.text.trim().isEmpty ? null : FormValidators.normalizeDate(entry.value.text),
