@@ -1097,11 +1097,10 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
     if (widget.currentUser?.role != UserRole.member)
       return (route, year, voyage);
     final yearNumber = RegExp(r'^(\d{4})(?:년)?$').firstMatch(year.trim());
-    final voyageNumber = RegExp(r'^0*(\d+)(?:항차)?$').firstMatch(voyage.trim());
     return (
       RouteCatalog.keyFor(route.trim()),
       yearNumber?.group(1) ?? year.trim(),
-      voyageNumber?.group(1) ?? voyage.trim(),
+      cargoResultVoyageKey(voyage),
     );
   }
 

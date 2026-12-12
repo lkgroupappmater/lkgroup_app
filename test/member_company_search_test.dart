@@ -90,8 +90,11 @@ void main() {
 
   test('only complete recipient identity groups cargo', () {
     const local = '02055550101';
-    expect(cargoResultRecipientKey('Test Recipient', local),
+    expect(cargoResultRecipientKey('TestRecipient', local),
       cargoResultRecipientKey('Test   RECIPIENT', '00856 20 55550101'));
+    expect(cargoResultVoyageKey('012'), cargoResultVoyageKey('12'));
+    expect(cargoResultVoyageKey('012A'), '012A');
+    expect(cargoResultVoyageKey('000'), '0');
     for (final name in ['Q***', 'R•••', '수취인 불명', 'unknown', '-']) {
       expect(cargoResultRecipientKey(name, local), isNull);
     }
@@ -101,13 +104,13 @@ void main() {
   });
 
   testWidgets('cargo summaries group by trip and full recipient, and expand per box', (tester) async {
-    const trip = {'route': '한국->라오스 해상', 'shipment_year': 2026, 'voyage': '01'};
+    const trip = {'route': '한국->라오스 해상', 'shipment_year': 2026, 'voyage': '012'};
     responses['search_shipments_for_current_user'] = [
       {...trip, 'id': 1, 'box_number': 'QA-01', 'invoice_number': 'TEST-WB-01',
         'consignee_name': 'Test Receiver', 'consignee_phone': '020-5555-0101',
         'quantity': 2, 'received_at': '2026-01-31'},
-      {...trip, 'id': 3, 'box_number': 'QA-03', 'invoice_number': 'TEST-WB-03',
-        'consignee_name': 'Test Receiver', 'consignee_phone': '+856 20 55550101',
+      {...trip, 'id': 3, 'voyage': '12', 'box_number': 'QA-03', 'invoice_number': 'TEST-WB-03',
+        'consignee_name': 'TestReceiver', 'consignee_phone': '+856 20 55550101',
         'receipt_number': 'LKS 02'},
       {...trip, 'id': 5, 'box_number': 'QA-05', 'invoice_number': 'TEST-WB-05',
         'consignee_name': 'Other Test Receiver', 'consignee_phone': '020-5555-0102',
@@ -125,7 +128,7 @@ void main() {
         'consignee_name': 'Q***', 'consignee_phone': '••••0101'},
     ];
     responses['member_cargo_voyage_dates'] = [
-      {'route':trip['route'],'year':'2026','voyage':'01','listed':true,
+      {'route':trip['route'],'year':'2026','voyage':'012','listed':true,
        'estimated_arrival':'2026-02-14','estimated_dispatch':'2026-02-17',
        'arrived_on':null,'dispatched_on':null},
     ];
@@ -144,7 +147,11 @@ void main() {
       expect(summary(id), findsOneWidget);
     }
     expect(find.textContaining('TEST-WB-03'), findsOneWidget);
-    expect(find.text('Test Receiver'), findsNWidgets(2));
+    final visibleRecipients = find.text('Test Receiver').evaluate().length +
+        find.text('TestReceiver').evaluate().length;
+    expect(visibleRecipients, 2); // One header in each of two distinct voyages.
+    expect(find.textContaining('Voyage 012'), findsOneWidget);
+    expect(find.textContaining('Voyage 12'), findsNothing);
     expect(find.text('Q***'), findsNWidgets(2));
     expect(find.text('Warehouse receipt date'), findsNothing);
     final beforeExpand = calls.length;
@@ -166,7 +173,8 @@ void main() {
     expect(find.text('Estimated dispatch in Laos'), findsNWidgets(2));
     expect(find.text('2026-02-17'), findsNWidgets(2));
     final dates = calls.singleWhere((request)=>request.url.path.endsWith('member_cargo_voyage_dates'));
-    expect((jsonDecode(dates.body)['p_trips'] as List).length, 2);
+    expect((jsonDecode(dates.body)['p_trips'] as List).map((trip) => trip['voyage']),
+        unorderedEquals(['012', '12', '02']));
     expect(find.textContaining('2026-02-01'), findsNothing);
     await tester.ensureVisible(summary(1));
     await tester.tap(summary(1));

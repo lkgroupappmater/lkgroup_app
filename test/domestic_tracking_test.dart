@@ -272,7 +272,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    Map<String, dynamic> parcel(String id, {String voyage = '08', String route = 'sea',
+    Map<String, dynamic> parcel(String id, {String voyage = '012', String route = 'sea',
         int year = 2026, String phone = '02012345678', bool masked = false}) {
       final statement = {'route': route, 'shipment_year': year, 'voyage': voyage, 'receipt_number': 'R-$id'};
       return {
@@ -290,7 +290,7 @@ void main() {
     }
 
     final rows = [
-      parcel('a'), parcel('b', phone: '+856 20 1234 5678'),
+      parcel('a'), {...parcel('b', voyage: '12', phone: '+856 20 1234 5678'), 'receiver_name': 'Sam ple'},
       parcel('voyage', voyage: '09'), parcel('route', route: 'air'),
       parcel('year', year: 2025), parcel('other', phone: '02087654321'),
       parcel('masked1', masked: true, phone: '020 **** 1234'),
@@ -327,6 +327,7 @@ void main() {
     for (final id in ['a', 'b', 'photo']) {
       expect(find.descendant(of: group('a'), matching: summary(id)), findsOneWidget);
     }
+    expect(find.descendant(of: group('a'), matching: find.textContaining('Voyage 012')), findsOneWidget);
     expect(find.textContaining('BOX-a'), findsOneWidget);
     expect(find.textContaining('TRACK-b'), findsOneWidget);
     expect(find.text('Scan a'), findsNothing);

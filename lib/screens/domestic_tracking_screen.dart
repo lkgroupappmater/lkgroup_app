@@ -421,7 +421,7 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
       final link = row['statement'] ?? row['cargo'];
       final route = link is Map ? '${link['route'] ?? ''}'.trim() : '';
       final year = link is Map ? '${link['shipment_year'] ?? ''}'.trim() : '';
-      final voyage = link is Map ? '${link['voyage'] ?? ''}'.trim() : '';
+      final voyage = cargoResultVoyageKey(link is Map ? link['voyage'] : null);
       final identity = row['recipient_masked'] == false
           ? cargoResultRecipientKey(row['receiver_name'], row['receiver_phone']) : null;
       final trusted = identity != null && route.isNotEmpty && year.isNotEmpty && voyage.isNotEmpty;
