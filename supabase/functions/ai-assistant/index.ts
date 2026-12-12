@@ -1,4 +1,5 @@
 import { consult, authenticatedUser } from './consult.ts';
+import { translateRequest } from './translate.ts';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
@@ -31,17 +32,6 @@ function outputText(data: Record<string, unknown>): string {
     }
   }
   return '';
-}
-
-function languageLabel(code: string): string {
-  switch (code.toLowerCase()) {
-    case 'en':
-      return 'English';
-    case 'lo':
-      return 'Lao (ພາສາລາວ)';
-    default:
-      return 'Korean';
-  }
 }
 
 async function callOpenAi(body: Record<string, unknown>) {
@@ -79,46 +69,9 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json() as Record<string, unknown>;
     const mode = String(body.mode ?? '');
-    const target = String(body.target_language ?? 'ko');
-    const targetLabel = languageLabel(target);
-
     if (mode === 'translate') {
-      const texts = Array.isArray(body.texts)
-        ? (body.texts as unknown[]).slice(0, 30).map(String)
-        : [];
-      if (!texts.length) return json(200, { translations: [] });
-      const response = await callOpenAi({
-        instructions:
-          'You are LK Group Trading\'s translation engine. Translate every '
-          + `item to ${targetLabel}. Preserve names, numbers, dates, route `
-          + `codes and line breaks. Return exactly ${texts.length} translated `
-          + 'items in the same order. Never merge items or move text from one '
-          + 'item into another. Do not add explanations. Return only the '
-          + 'required JSON.',
-        input: JSON.stringify({ texts }),
-        text: {
-          format: {
-            type: 'json_schema',
-            name: 'translations',
-            strict: true,
-            schema: {
-              type: 'object',
-              properties: {
-                translations: {
-                  type: 'array',
-                  minItems: texts.length,
-                  maxItems: texts.length,
-                  items: { type: 'string' },
-                },
-              },
-              required: ['translations'],
-              additionalProperties: false,
-            },
-          },
-        },
-      });
-      const parsed = JSON.parse(outputText(response));
-      return json(200, { translations: parsed.translations ?? texts });
+      const result = await translateRequest(body, req.headers.get('authorization')!);
+      return json(result.status, result.body);
     }
 
     if (mode === 'consult') {
@@ -131,3 +84,4 @@ Deno.serve(async (req) => {
     });
   }
 });
+
