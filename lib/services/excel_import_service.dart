@@ -6,8 +6,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException;
 import '../core/route_catalog.dart';
+import 'excel_base_preview.dart';
 import 'excel_file_metadata.dart';
 import 'excel_upload_transport.dart';
 import 'automation_workbook_rules.dart';
@@ -28,6 +29,7 @@ class ExcelImportResult {
     this.removedRows = 0,
     this.restoredRows = 0,
     this.customerRulesWaitingForPhone = 0,
+    this.basePreview,
     this.message = '',
   });
 
@@ -46,6 +48,7 @@ class ExcelImportResult {
   final int restoredRows;
   // 이름/할인율은 있으나 전화번호가 없어 안전상 적용 대기 중인 규칙.
   final int customerRulesWaitingForPhone;
+  final ExcelBasePreview? basePreview;
   final String message;
 }
 
@@ -100,9 +103,50 @@ class ExcelImportService {
     return importBytes(bytes, fileName: picked.name);
   }
 
+  /// BASE writes always use the original approval token. The server checks the
+  /// complete payload and current DB state inside the transaction. A stale
+  /// review returns to the queue without retrying the write.
+  static Future<ExcelBasePreview?> previewOrApplyBase({
+    required String routeKey,
+    required int year,
+    required String fileName,
+    required Map<String, dynamic> rules,
+    ExcelBasePreview? approvedPreview,
+  }) async {
+    final params = <String, dynamic>{'p_route_key': routeKey, 'p_rules': rules};
+    Future<ExcelBasePreview> inspect() async {
+      try {
+        final data = await SupabaseService.client.rpc('admin_preview_excel_base_rules',
+            params: params);
+        return ExcelBasePreview.parse(data);
+      } on PostgrestException catch (error) {
+        throw StateError(error.code == '42501'
+            ? 'BASE 검사 권한을 확인해 주세요.'
+            : '서버에서 BASE를 검사할 수 없습니다. 다시 확인해 주세요.');
+      }
+    }
+
+    if (approvedPreview == null || approvedPreview.errors.isNotEmpty) return inspect();
+    try {
+      await SupabaseService.client.rpc('admin_apply_excel_base_rules', params: {
+        ...params,
+        'p_year': year,
+        'p_file_name': fileName,
+        'p_preview_token': approvedPreview.previewToken,
+      });
+    } on PostgrestException catch (error) {
+      final refreshed = await inspect();
+      if (error.message.contains('BASE_PREVIEW_STALE') ||
+          !refreshed.approvedBy(approvedPreview)) return refreshed;
+      rethrow;
+    }
+    return null;
+  }
+
   Future<ExcelImportResult> importBytes(
     Uint8List bytes, {
     required String fileName,
+    ExcelBasePreview? approvedPreview,
     void Function(double progress, String message)? onProgress,
   }) async {
     onProgress?.call(0.12, 'Excel 구조 확인 중');
@@ -123,31 +167,69 @@ class ExcelImportService {
     final isBaseUpdate = voyage == '00';
     final policyRules = <String, dynamic>{'appearance': ExcelWorkbookAppearance.read(bytes)};
 
-    if (isBaseUpdate && SupabaseConfig.isConfigured && AuthService.instance.currentUser?.role == UserRole.admin) {
-      final customers = <Map<String, dynamic>>[];
-      final deliveryRows = AutomationWorkbookRules.deliveries(workbook, routeKey);
-      if (deliveryRows != null) { for (final row in deliveryRows) { customers.add({'name': row['customer_name'], 'phone': row['phone_display'] ?? row['phone']}); } }
-      if (isBaseUpdate) {
-        for (final row in workbook['물품 입고 내역']?.skip(5) ?? <List<String>>[]) {
-          if (row.length > 5 && row[4].trim().isNotEmpty) customers.add({'name': row[4], 'phone': row[5]});
-        }
-      }
-      if (customers.isNotEmpty) await SupabaseService.client.rpc('admin_register_excel_customers', params: {'p_rows': customers});
-    }
-
     // V00 is NEVER a real shipment voyage.
     // It is a route-wide BASE/policy workbook. Even if a template happens to
     // contain reserved cargo numbers/formulas, V00 must not upsert shipments.
     if (isBaseUpdate) {
+      final owner = AuthService.instance.currentUser;
+      if (!SupabaseConfig.isConfigured || owner?.role != UserRole.admin) {
+        throw StateError('BASE 확인 및 반영은 로그인한 총괄 관리자만 가능합니다.');
+      }
       onProgress?.call(0.30, 'V00 BASE 확인 · 실제 화물 데이터는 변경하지 않습니다');
-      await _importLocalDeliveryProfiles(bytes, workbook, routeKey: routeKey, policyRules: policyRules);
+      final legacyLocations = <int, Map<String, dynamic>>{};
+      await _importLocalDeliveryProfiles(bytes, workbook, routeKey: routeKey,
+          policyRules: policyRules, legacyLocations: legacyLocations);
 
       onProgress?.call(0.45, '시내·지방배송 BASE 읽기 완료 · 할인 고객 확인 중');
       final customerRuleResult =
-          await _importCustomerDiscountRules(workbook, routeKey: routeKey, policyRules: policyRules);
-      await _importStatementShareRules(workbook, routeKey: routeKey, policyRules: policyRules);
-    await _saveWorkbookPolicy(routeKey, year, voyage, fileName, policyRules);
+          await _importCustomerDiscountRules(workbook, routeKey: routeKey,
+              policyRules: policyRules, includeLocations: true);
+      await _importStatementShareRules(workbook, routeKey: routeKey,
+          policyRules: policyRules, includeLocations: true);
 
+      final deliveryRows = (policyRules['deliveries'] as List?)?.cast<Map<String, dynamic>>() ??
+          const <Map<String, dynamic>>[];
+      final previewRules = {
+        ...policyRules,
+        // Send identical source coordinates on both preview and apply.
+        if (legacyLocations.isNotEmpty)
+          'deliveries': [
+            for (final row in deliveryRows)
+              {...row, ...?legacyLocations[row['source_no']]},
+          ],
+      };
+
+      ExcelImportResult review(ExcelBasePreview preview) => ExcelImportResult(
+          inserted: 0, skipped: 0, customerRules: 0, basePreview: preview,
+          message: preview.errors.isNotEmpty
+              ? '반영 중단 · 오류 위치를 확인하고 수정 후 다시 업로드해 주세요.'
+              : approvedPreview == null
+                  ? '반영 전 · 변경 내용을 확인해 주세요.'
+                  : '검사 결과가 달라졌습니다. 변경 내용을 다시 확인해 주세요.');
+
+      // The queue reuses the same file bytes on confirmation. No customer
+      // registration, template update or other write precedes approval.
+      onProgress?.call(0.55, 'BASE 중복 및 변경 내용 확인 중');
+      if (SupabaseService.client.auth.currentUser?.id != owner!.id) {
+        throw StateError('로그인 계정이 변경되었습니다. 파일을 다시 선택해 주세요.');
+      }
+      final preview = await previewOrApplyBase(
+        routeKey: routeKey, year: year, fileName: fileName,
+        rules: previewRules, approvedPreview: approvedPreview,
+      );
+      if (preview != null) return review(preview);
+      final customers = <Map<String, dynamic>>[
+        if (legacyLocations.isEmpty)
+          for (final row in deliveryRows)
+            if ('${row['destination_address'] ?? ''}'.trim().isNotEmpty)
+              {'name': row['customer_name'], 'phone': row['phone_display'] ?? row['phone']},
+        for (final row in workbook['물품 입고 내역']?.skip(5) ?? <List<String>>[])
+          if (row.length > 5 && row[4].trim().isNotEmpty)
+            {'name': row[4], 'phone': row[5]},
+      ];
+      if (customers.isNotEmpty) {
+        await SupabaseService.client.rpc('admin_register_excel_customers', params: {'p_rows': customers});
+      }
       await _importIdentityControls(workbook, routeKey, routeLabel, year, voyage);
       if (SupabaseConfig.isConfigured) {
         await _saveWorkbookTemplate(bytes: bytes, fileName: fileName,
@@ -170,6 +252,7 @@ class ExcelImportService {
     }
 
     final rows = <Map<String, dynamic>>[];
+    final boxRows = <String, List<int>>{};
     var skipped = 0;
 
     final cargoRows = workbook['물품 입고 내역'];
@@ -185,7 +268,9 @@ class ExcelImportService {
           throw const FormatException('화물번호·송장번호·이름·전화번호·수량 열이 필요합니다.');
         }
 
-        for (final row in cargoRows.skip(headerIndex + 1)) {
+        for (var index = headerIndex + 1; index < cargoRows.length; index++) {
+          final row = cargoRows[index];
+          final location = '물품 입고 내역 ${index + 1}행';
           final map = <String, dynamic>{};
           for (var i = 0; i < headers.length && i < row.length; i++) {
             if (headers[i].isNotEmpty) map[headers[i]] = row[i].trim();
@@ -195,7 +280,7 @@ class ExcelImportService {
           if (box.isEmpty) {
             if (['invoice_number','consignee_name','consignee_phone'].any((key) => '${map[key] ?? ''}'.trim().isNotEmpty) &&
                 !RegExp(r'합계|총계|total', caseSensitive: false).hasMatch(row.join(' '))) {
-              throw const FormatException('화물번호가 비어 있는 화물 행을 수정해 주세요.');
+              throw FormatException('$location · 화물번호를 입력해 주세요.');
             }
             if (row.any((cell) => cell.trim().isNotEmpty)) skipped++;
             continue;
@@ -214,7 +299,8 @@ class ExcelImportService {
           if (!hasBusinessData) continue;
           for (final field in ['box_number','invoice_number','sender_name','consignee_name','consignee_phone','contents','package_type','quantity','weight_kg','length_cm','width_cm','height_cm','received_at']) {
             if (RegExp(r'^#(?:REF!|VALUE!|DIV/0!|N/A|NAME\?|NUM!|NULL!|LK_UNCALCULATED!)$').hasMatch('${map[field] ?? ''}')) {
-              throw FormatException('$box: 수식 오류 또는 미계산 셀을 Excel에서 확인해 주세요.');
+              final label = cargoRows[headerIndex][headers.indexOf(field)];
+              throw FormatException('$location · $box · $label 값이 ${map[field]}입니다. Excel에서 수식을 확인한 뒤 다시 계산해 주세요.');
             }
           }
           for (final field in ['quantity','weight_kg','length_cm','width_cm','height_cm']) {
@@ -222,7 +308,9 @@ class ExcelImportService {
             final number = num.tryParse(raw);
             if (raw.isNotEmpty && (number == null || !number.isFinite || number < 0 ||
                 (field == 'quantity' && (number < 1 || number > 999999 || number != number.truncate())))) {
-              throw FormatException('$box: $field 값을 확인해 주세요.');
+              final label = cargoRows[headerIndex][headers.indexOf(field)];
+              final expected = field == 'quantity' ? '1~999999 사이의 정수' : '0 이상의 숫자';
+              throw FormatException('$location · $box · $label 값 “$raw”을 $expected로 수정해 주세요.');
             }
             map[field] = raw;
           }
@@ -242,6 +330,7 @@ class ExcelImportService {
             map.remove('receipt_number');
           }
 
+          (boxRows[box.toLowerCase()] ??= <int>[]).add(index + 1);
           rows.add({
             ...map,
             'route': routeLabel,
@@ -260,15 +349,13 @@ class ExcelImportService {
 
 
     // Never silently drop duplicates from an authoritative voyage snapshot.
-    final uniqueRowsByImportKey = <String, Map<String, dynamic>>{};
-    for (final row in rows) {
-      final key = '${row['import_key'] ?? ''}'.trim();
-      if (key.isEmpty || uniqueRowsByImportKey.containsKey(key.toLowerCase())) {
-        throw FormatException('중복 화물번호를 수정해 주세요: ${row['box_number']}');
-      }
-      uniqueRowsByImportKey[key.toLowerCase()] = row;
+    final duplicates = boxRows.entries.where((e) => e.value.length > 1);
+    if (duplicates.isNotEmpty) {
+      final locations = duplicates.map((e) =>
+          '${e.key.toUpperCase()} · ${e.value.join(', ')}행').join('\n');
+      throw FormatException('물품 입고 내역 · 중복 화물번호를 수정해 주세요.\n$locations');
     }
-    final uniqueRows = uniqueRowsByImportKey.values.toList(growable: false);
+    final uniqueRows = rows;
     if (uniqueRows.isEmpty) throw const FormatException('화물 행이 없는 파일은 동기화할 수 없습니다.');
     final synchronize = AuthService.instance.currentUser?.role == UserRole.admin;
     if (synchronize) {
@@ -467,7 +554,7 @@ class ExcelImportService {
   }) {
     final rows = <List<String>>[];
     final rowPattern = RegExp(
-      r'<row\b[^>]*>([\s\S]*?)</row>',
+      r'<row\b[^>]*?(?:/>|>([\s\S]*?)</row>)',
       caseSensitive: false,
     );
     // 중요: self-closing 빈 셀(<c .../>)이 다음 일반 셀(<c ...>...</c>)을
@@ -536,6 +623,9 @@ class ExcelImportService {
       }
       final physicalRow = int.tryParse(RegExp(r'^<row\b[^>]*\br="(\d+)"')
           .firstMatch(rowMatch.group(0) ?? '')?.group(1) ?? '') ?? rows.length + 1;
+      if (physicalRow < 1 || physicalRow > 1048576) {
+        throw const FormatException('Excel 행 번호가 허용 범위를 벗어났습니다.');
+      }
       while (rows.length < physicalRow - 1) { rows.add(<String>[]); }
       rows.add(values);
     }
@@ -703,6 +793,7 @@ class ExcelImportService {
     Map<String, List<List<String>>> workbook, {
     required String routeKey,
     required Map<String, dynamic> policyRules,
+    Map<int, Map<String, dynamic>>? legacyLocations,
   }) async {
     if (!SupabaseConfig.isConfigured) return 0;
 
@@ -711,6 +802,7 @@ class ExcelImportService {
     // "구간 + Pay in advance"를 우선 source of truth로 사용합니다.
     final splitStyles = <String, Map<int, _DeliveryRowStyle>>{};
     final splitRules = AutomationWorkbookRules.deliveries(workbook, routeKey,
+      forBase: legacyLocations != null,
       colorPriority: (name, row) => (splitStyles[name] ??= _readLocalDeliveryStyles(bytes, name))[row]?.priorityFor(5, 6) ?? 1);
     if (splitRules != null) {
       policyRules['delivery_sections'] = [
@@ -1035,6 +1127,12 @@ class ExcelImportService {
         final paidBy = prepaid ? '선결제' : chosen.rawPaidBy;
         final preferred = chosen.priority == 3;
 
+        legacyLocations?[profileSourceNo] = {
+          'source_sheet': sheetName,
+          'source_row': block.rowIndexes.first + 1,
+          'selected_row': chosen.rowIndex + 1,
+          'original_source_no': sourceNo,
+        };
         bySourceNo[profileKey] = <String, dynamic>{
           'route_key': routeKey,
           'source_no': profileSourceNo,
@@ -1320,7 +1418,7 @@ class ExcelImportService {
       final sheetXml = utf8.decode(sheetBytes, allowMalformed: true);
       final result = <int, _DeliveryRowStyle>{};
       final rowPattern = RegExp(
-        r'<row\b[^>]*>([\s\S]*?)</row>',
+        r'<row\b[^>]*?(?:/>|>([\s\S]*?)</row>)',
         caseSensitive: false,
       );
       final cellPattern = RegExp(
@@ -1420,11 +1518,12 @@ class ExcelImportService {
     Map<String, List<List<String>>> workbook, {
     required String routeKey,
     required Map<String, dynamic> policyRules,
+    bool includeLocations = false,
   }) async {
     if (!SupabaseConfig.isConfigured) {
       return (applied: 0, waitingForPhone: 0);
     }
-    final fixedZones = AutomationWorkbookRules.zones(workbook);
+    final fixedZones = AutomationWorkbookRules.zones(workbook, includeLocations: includeLocations);
     if (fixedZones != null) {
       policyRules['zones'] = fixedZones;
     }
@@ -1496,6 +1595,7 @@ class ExcelImportService {
             'route_key': routeKey,
             'discount_percent': discount,
             'excel_source_row': rr + 1,
+            if (includeLocations) 'source_sheet': 'Row data',
             if (groupName.isNotEmpty) 'group_name': groupName,
             if (groupName.isNotEmpty) 'source_detail': 'BASE Excel · $groupName',
             // 동명이인/오적용 방지: 전화번호가 없는 규칙은 저장하되 적용하지 않습니다.
@@ -1625,16 +1725,18 @@ class ExcelImportService {
     Map<String, List<List<String>>> workbook, {
     required String routeKey,
     required Map<String, dynamic> policyRules,
+    bool includeLocations = false,
   }) async {
     if (!SupabaseConfig.isConfigured) return 0;
 
-    final splitRules = AutomationWorkbookRules.shares(workbook);
+    final splitRules = AutomationWorkbookRules.shares(workbook, includeLocations: includeLocations);
     if (splitRules != null) {
       policyRules['shares'] = splitRules;
       return splitRules.length;
     }
 
     List<List<String>>? sheet;
+    String? shareSheet;
     for (final entry in workbook.entries) {
       final key = entry.key
           .trim()
@@ -1644,6 +1746,7 @@ class ExcelImportService {
           key == 'localdelivery' ||
           key == 'cityprovincedelivery') {
         sheet = entry.value;
+        shareSheet = entry.key;
         break;
       }
     }
@@ -1747,12 +1850,14 @@ class ExcelImportService {
       rows.add({
         'route_key': routeKey,
         'source_no': sourceNo,
+        if (includeLocations) 'source_sheet': shareSheet,
+        if (includeLocations) 'source_row': r + 1,
         'customer_name': name,
         'phone': phone,
         'phone_display': phoneDisplay,
         'content': content.isEmpty ? '카톡 명세서 선공유' : content,
         'active': true,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        if (!includeLocations) 'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
     }
 

@@ -3,7 +3,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../models/app_user.dart';
+import 'auth_service.dart';
+import 'excel_base_preview.dart';
 import 'excel_file_metadata.dart';
 import 'excel_import_service.dart';
 import 'global_notice_service.dart';
@@ -11,6 +15,7 @@ import 'global_notice_service.dart';
 enum ExcelImportJobStatus {
   queued,
   processing,
+  review,
   completed,
   warning,
   failed,
@@ -32,6 +37,14 @@ class ExcelImportJob {
   final String routeLabel;
   final int year;
   final String voyage;
+  final _ownerId = AuthService.instance.currentUser?.id;
+  ExcelBasePreview? preview;
+
+  bool get visible {
+    final current = AuthService.instance.currentUser;
+    return _ownerId == current?.id &&
+        (preview == null || current?.role == UserRole.admin);
+  }
 
   ExcelImportJobStatus status = ExcelImportJobStatus.queued;
   double progress = 0.08;
@@ -45,7 +58,7 @@ class ExcelImportQueueService extends ChangeNotifier {
   final List<ExcelImportJob> _jobs = <ExcelImportJob>[];
   bool _draining = false;
 
-  List<ExcelImportJob> get jobs => List.unmodifiable(_jobs);
+  List<ExcelImportJob> get jobs => List.unmodifiable(_jobs.where((job) => job.visible));
   bool get isProcessing => _draining;
   int get pendingCount => _jobs.where((job) =>
       job.status == ExcelImportJobStatus.queued ||
@@ -96,6 +109,19 @@ class ExcelImportQueueService extends ChangeNotifier {
     return true;
   }
 
+  void resolveReview(ExcelImportJob job, ExcelBasePreview preview, {required bool apply}) {
+    if (!job.visible || job.status != ExcelImportJobStatus.review ||
+        job.preview != preview || preview.errors.isNotEmpty) return;
+    if (apply) {
+      job.status = ExcelImportJobStatus.queued;
+      job.message = '반영 전 재검사 대기';
+      if (!_draining) unawaited(_drain());
+    } else {
+      _jobs.remove(job);
+    }
+    notifyListeners();
+  }
+
   Future<void> _drain() async {
     if (_draining) return;
     _draining = true;
@@ -118,9 +144,11 @@ class ExcelImportQueueService extends ChangeNotifier {
         notifyListeners();
 
         try {
+          if (!next.visible) throw StateError('계정이 변경되었습니다. 다시 접수해 주세요.');
           final result = await ExcelImportService.instance.importBytes(
             next.bytes,
             fileName: next.fileName,
+            approvedPreview: next.preview,
             onProgress: (progress, message) {
               next!.progress = progress;
               next.message = '${(progress * 100).round()}% · $message';
@@ -128,13 +156,27 @@ class ExcelImportQueueService extends ChangeNotifier {
             },
           );
           next.progress = 1;
+          final preview = result.basePreview;
+          if (preview != null) {
+            next.preview = preview;
+            next.status = preview.errors.isEmpty
+                ? ExcelImportJobStatus.review
+                : ExcelImportJobStatus.failed;
+            next.message = result.message;
+            GlobalNoticeService.instance.show(
+              '${next.routeLabel} · BASE ${preview.errors.isEmpty ? '확인 대기' : '오류 확인 필요'}',
+              error: preview.errors.isNotEmpty,
+            );
+            notifyListeners();
+            continue;
+          }
           next.status = result.customerRulesWaitingForPhone > 0 ||
                   result.changeRequests > 0 ||
                   result.alreadyPending > 0 ||
                   result.protectedRows > 0
               ? ExcelImportJobStatus.warning
               : ExcelImportJobStatus.completed;
-          next.message =
+          next.message = next.voyage == '00' ? result.message :
               '작업 완료 · 신규 ${result.inserted}건 · 수정 요청 ${result.updatedRows}건 · 삭제 요청 ${result.removedRows}건 · 복원 요청 ${result.restoredRows}건'
               '${result.changeRequests > 0 ? ' · 변경 승인 요청 ${result.changeRequests}건' : ''}'
               ' · 동일 ${result.unchanged}건 저장 생략'
@@ -149,7 +191,10 @@ class ExcelImportQueueService extends ChangeNotifier {
         } catch (error) {
           next.progress = 1;
           next.status = ExcelImportJobStatus.failed;
-          next.message = '처리 실패: $error';
+          next.preview = null;
+          next.message = error is PostgrestException && next.voyage == '00'
+              ? 'BASE 반영 실패 · ${error.message}\n최신 BASE를 확인한 뒤 다시 접수해 주세요.'
+              : '처리 실패: $error';
           GlobalNoticeService.instance.show(
             '업로드 실패 · ${next.routeLabel} · ${next.year}년 · ${next.voyage}항차', error: true);
         }

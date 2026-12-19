@@ -30,7 +30,9 @@ class CustomerDiscounts {
       final ordinary = specialRule ? _number(previous?['discount_percent']) - oldSpecial : _number(rule['discount_percent']);
       final special = specialRule ? _number(rule['discount_percent']) : oldSpecial;
       if (ordinary + special > 1) {
-        throw StateError('일반 할인과 특별할인의 합계는 100%를 초과할 수 없습니다.');
+        final rows = {previous?['excel_source_row'], rule['excel_source_row']}..remove(null);
+        final location = rows.isEmpty ? '' : 'Row data ${rows.join(', ')}행 · ${rule['customer_name']}\n';
+        throw StateError('${location}일반 할인과 특별할인의 합계는 100%를 초과할 수 없습니다.');
       }
       merged[key] = {
         ...(specialRule && previous != null && ordinary > 0 ? previous : rule),
