@@ -12,6 +12,7 @@ import '../services/receipt_settlement_service.dart';
 import '../services/settlement_snapshot_service.dart';
 import '../services/supabase_service.dart';
 import 'excel_statement_controls_screen.dart';
+import 'excel_base_review_actions.dart';
 
 class ExcelExportScreen extends StatefulWidget {
   const ExcelExportScreen({super.key, this.language = AppLanguage.korean});
@@ -135,7 +136,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
       if (!mounted) return;
       setState(() {
         _message = accepted
-            ? '업로드 접수 완료. 아래 업로드 진행 현황을 확인하세요.'
+            ? '업로드 접수 완료. BASE는 아래 상세 보기에서 확인하고 반영해 주세요.'
             : '파일 선택 취소 또는 파일명 확인 필요.';
       });
     } catch (e) {
@@ -262,6 +263,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
       case ExcelImportJobStatus.completed:
         return Colors.green;
       case ExcelImportJobStatus.warning:
+      case ExcelImportJobStatus.review:
         return Colors.orange;
       case ExcelImportJobStatus.failed:
         return Colors.redAccent;
@@ -278,6 +280,8 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
         return '완료';
       case ExcelImportJobStatus.warning:
         return '완료 · 확인 필요';
+      case ExcelImportJobStatus.review:
+        return '확인 대기';
       case ExcelImportJobStatus.failed:
         return '실패';
       case ExcelImportJobStatus.processing:
@@ -321,6 +325,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
                   color: AppColors.textSecondary,
                 ),
               ),
+              ExcelBaseReviewActions(job: job),
             ],
           ),
         ),
@@ -371,6 +376,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
                 ),
               ),
               ..._queue.jobs.take(3).map(_jobCard),
+              ..._queue.jobs.skip(3).where((job) => job.preview != null).map(_jobCard),
             ],
 
             const Divider(height: 32),
