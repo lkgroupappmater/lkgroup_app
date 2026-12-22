@@ -2,6 +2,7 @@ import '../core/route_catalog.dart';
 import '../core/operational_localizations.dart';
 import '../core/app_language.dart';
 import 'package:flutter/material.dart';
+import '../widgets/delivery_match_candidate.dart';
 import '../services/excel_export_service.dart';
 import '../services/supabase_service.dart';
 
@@ -23,7 +24,26 @@ class _ExcelStatementControlsState extends State<ExcelStatementControlsScreen> {
   final Set<String> _selected = {};
   Map<String, dynamic> get _params => {'p_route': widget.batch.routeLabel, 'p_year': widget.batch.year, 'p_voyage': widget.batch.voyage};
   List<Map<String, dynamic>> rows(dynamic value) => (value as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-  bool matches(Map<String, dynamic> row) => '${row['name']} ${row['phone']} ${row['receipt_number']} ${row['customer_codes']}'.toLowerCase().contains(_query.trim().toLowerCase());
+  bool matches(Map<String, dynamic> row) {
+    String key(String value) => value.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final query = key(_query);
+    if (query.isEmpty) return true;
+    // Filter the review as a whole so alternative payers remain visible.
+    return [
+      row['name'], row['phone'], row['receipt_number'],
+      ...(row['receipt_numbers'] as List? ?? []),
+      ...(row['customer_codes'] as List? ?? []),
+      for (final candidate in rows(row['candidates'])) ...[
+        candidate['name'], candidate['receiver'],
+        ...(candidate['customer_codes'] as List? ?? []),
+      ],
+    ].whereType<String>().any((value) => key(value).contains(query));
+  }
+  String get _incomingLabel => switch (widget.language) {
+    AppLanguage.korean => '입고 고객 ID',
+    AppLanguage.english => 'Incoming customer ID',
+    AppLanguage.lao => 'ລະຫັດລູກຄ້າຂາເຂົ້າ',
+  };
   @override
   void initState() { super.initState(); _load(); }
   Future<void> _load() async {
@@ -77,9 +97,16 @@ class _ExcelStatementControlsState extends State<ExcelStatementControlsScreen> {
         ])),
         Expanded(child: _data == null && _error.isEmpty ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(12), children: [
           for (final r in reviews) Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_l('배송 확인 필요 · ${r['name']}'), style: const TextStyle(fontWeight: FontWeight.bold)), Text('${r['phone']}'),
+            Text(_l('배송 확인 필요 · ${r['name']}'), style: const TextStyle(fontWeight: FontWeight.bold)),
+            Text([
+              if ((r['customer_codes'] as List? ?? []).isNotEmpty)
+                '$_incomingLabel ${(r['customer_codes'] as List).join(', ')}',
+              ...(r['receipt_numbers'] as List? ?? []),
+              r['phone'],
+            ].whereType<String>().where((s) => s.isNotEmpty).join(' · ')),
             for (final c in rows(r['candidates'])) ...[
-              const Divider(), Text('${c['name']} / ${c['receiver']}'), Text('${c['phone']} · ${_l(c['type'] == 'province' ? '지방배송' : '시내배송')} · ${c['company']}'), Text('${c['address']}'), Text('${c['reason']}'),
+              const Divider(),
+              DeliveryMatchCandidate(language: widget.language, candidate: c),
               if (_data?['can_edit'] == true) Wrap(children: [
                 for (final approved in [true, false]) TextButton(onPressed: !canEdit ? null : () => _act('admin_review_excel_delivery_match_scoped', {'p_year': widget.batch.year, 'p_voyage': widget.batch.voyage, 'p_route_key': _data!['route_key'], 'p_name': r['name'], 'p_phone': r['phone'], 'p_profile_id': c['id'], 'p_fingerprint': c['fingerprint'], 'p_approved': approved}), child: Text(_l(approved ? '이 배송지로 확인' : '다른 고객 / 제외'))),
               ]),
