@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../widgets/delivery_match_candidate.dart';
 import '../services/excel_export_service.dart';
 import '../services/supabase_service.dart';
+import 'delivery_review_history_screen.dart';
 
 class ExcelStatementControlsScreen extends StatefulWidget {
   const ExcelStatementControlsScreen({super.key, this.language = AppLanguage.korean, required this.batch});
@@ -21,6 +22,7 @@ class _ExcelStatementControlsState extends State<ExcelStatementControlsScreen> {
   Map<String, dynamic>? _data;
   String _query = '', _error = '';
   bool _busy = false;
+  int _loadId = 0;
   final Set<String> _selected = {};
   Map<String, dynamic> get _params => {'p_route': widget.batch.routeLabel, 'p_year': widget.batch.year, 'p_voyage': widget.batch.voyage};
   List<Map<String, dynamic>> rows(dynamic value) => (value as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
@@ -47,10 +49,30 @@ class _ExcelStatementControlsState extends State<ExcelStatementControlsScreen> {
   @override
   void initState() { super.initState(); _load(); }
   Future<void> _load() async {
+    final loadId = ++_loadId;
     try {
       final result = await SupabaseService.client.rpc('admin_excel_statement_controls', params: _params);
-      if (mounted) setState(() { _data = Map<String, dynamic>.from(result as Map); _error = ''; _selected.removeWhere((n) => !rows(_data!['receipts']).any((r) => r['receipt_number'] == n)); });
-    } catch (e) { if (mounted) setState(() => _error = '$e'); }
+      if (mounted && loadId == _loadId) setState(() { _data = Map<String, dynamic>.from(result as Map); _error = ''; _selected.removeWhere((n) => !rows(_data!['receipts']).any((r) => r['receipt_number'] == n)); });
+    } catch (e) { if (mounted && loadId == _loadId) setState(() => _error = '$e'); }
+  }
+  Future<void> _history() async {
+    final client = SupabaseService.client;
+    final owner = client.auth.currentUser?.id;
+    if (_busy || owner == null) return;
+    final params = _params;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+      DeliveryReviewHistoryScreen(
+        language: widget.language,
+        scope: '${_routeText(widget.batch.routeLabel)} · ${widget.batch.year} · V${widget.batch.voyage}',
+        request: (method, fields) async {
+          if (client.auth.currentUser?.id != owner) throw StateError('Session changed');
+          final result = await client.rpc(method, params: {...params, ...fields});
+          if (client.auth.currentUser?.id != owner) throw StateError('Session changed');
+          return result;
+        },
+      ),
+    ));
+    if (mounted && client.auth.currentUser?.id == owner) await _load();
   }
   Future<void> _act(String name, Map<String, dynamic> params) async {
     if (_busy) return;
@@ -83,7 +105,15 @@ class _ExcelStatementControlsState extends State<ExcelStatementControlsScreen> {
         Padding(padding: const EdgeInsets.all(12), child: Column(children: [
           Text('${_routeText(widget.batch.routeLabel)} · ${widget.batch.year} · V${widget.batch.voyage}'),
           if (legacy) Text(_l('기존 발행 번호 유지 · 고객 ID는 별도 표시'), style: TextStyle(fontWeight: FontWeight.bold)),
-          Text(_l('배송 매칭 확인 필요 ${_data?['review_count'] ?? 0}건'), style: TextStyle(color: (_data?['review_count'] ?? 0) > 0 ? Colors.deepOrange : null, fontWeight: FontWeight.bold)),
+          Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+            Text(_l('배송 매칭 확인 필요 ${_data?['review_count'] ?? 0}건'), style: TextStyle(color: (_data?['review_count'] ?? 0) > 0 ? Colors.deepOrange : null, fontWeight: FontWeight.bold)),
+            if (_data != null && (int.tryParse(widget.batch.voyage) ?? 0) > 0)
+              TextButton.icon(
+                onPressed: _busy ? null : _history,
+                icon: const Icon(Icons.history),
+                label: Text(DeliveryReviewHistoryScreen.title(widget.language)),
+              ),
+          ]),
           Text(_l('이름·전화번호 중 하나만 비슷하면 직접 확인합니다. 인쇄 전 번호를 잠그면 재연산에도 해당 번호가 유지됩니다.')),
           TextField(decoration: InputDecoration(labelText: _l('고객명 · 고객 ID · 명세서 번호')), onChanged: (q) => setState(() => _query = q)),
           if (_data?['can_edit'] == true) Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [

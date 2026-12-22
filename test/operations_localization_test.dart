@@ -7,6 +7,7 @@ import 'package:lkgroup_app/core/shipment_period_labels.dart';
 import 'package:lkgroup_app/core/shared_ui_text_catalog.dart';
 import 'package:lkgroup_app/widgets/management_field_search.dart';
 import 'package:lkgroup_app/widgets/delivery_match_candidate.dart';
+import 'package:lkgroup_app/screens/delivery_review_history_screen.dart';
 import 'package:lkgroup_app/services/shared_ui_text_service.dart';
 
 void main() {
@@ -125,4 +126,71 @@ void main() {
       expect(find.text('선결제'), findsNothing);
     }
   });
+
+  const payer = {
+    'id': 801, 'name': 'Sample payer', 'type': 'province', 'delivery_no': 27,
+    'is_prepaid': true, 'customer_codes': ['LK 1234'],
+  };
+  const prior = {
+    'id': 17, 'action': 'exclude', 'actor': 'Operator A',
+    'reviewed_at': '2026-04-01T19:20:00Z', 'name': 'Recipient',
+    'legacy': true, 'is_current': true, 'candidate': payer,
+    'receipt_numbers': ['TEST 87'], 'customer_codes': ['LK 0001'],
+  };
+  Widget history(Future<dynamic> Function(String, Map<String, dynamic>) request) =>
+      MaterialApp(home: DeliveryReviewHistoryScreen(
+        language: AppLanguage.korean, scope: 'Sea · 2026 · V05', request: request,
+      ));
+
+  testWidgets('history shows local time, prior records and payer search without edit access', (tester) async {
+    await tester.pumpWidget(history((method, args) async {
+      expect(method, 'admin_delivery_review_history');
+      return {'can_edit': false, 'items': [prior]};
+    }));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2026-04-02 02:20:00 · Operator A'), findsOneWidget);
+    expect(find.textContaining('제외 · 현재 결정 · 기존 자료'), findsOneWidget);
+    expect(find.text('수정'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'unknown');
+    await tester.pumpAndSettle();
+    expect(find.text('Sample payer'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'lk1234');
+    await tester.pumpAndSettle();
+    expect(find.text('Sample payer'), findsOneWidget);
+    expect(find.textContaining('TEST 87'), findsOneWidget);
+  });
+
+  for (final undo in [true, false]) {
+    testWidgets('correct a decision only after confirmation (undo $undo)', (tester) async {
+      final writes = <Map<String, dynamic>>[];
+      var loads = 0;
+      await tester.pumpWidget(history((method, args) async {
+        if (method == 'admin_delivery_review_history') {
+          loads++;
+          return {'can_edit': true, 'items': [prior]};
+        }
+        if (method == 'admin_delivery_review_options') {
+          expect(args, {'p_event_id': 17});
+          return {'token': 'new', 'candidates': [payer], 'excluded_ids': [801]};
+        }
+        expect(method, 'admin_correct_delivery_review');
+        writes.add(args);
+        return null;
+      }));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('수정'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(undo ? '결정 취소 · 다시 검토' : '이 배송지 선택'));
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      expect(find.text('배송 매칭 변경 확인'), findsOneWidget);
+      expect(find.text('변경 전 · 제외'), findsOneWidget);
+      expect(find.text(undo ? '결정 취소 · 다시 검토' : '변경 후 · 승인'), findsOneWidget);
+      await tester.tap(find.text('이 항차에 적용'));
+      await tester.pumpAndSettle();
+      expect(writes.single, {'p_event_id': 17, 'p_token': 'new', 'p_profile_id': undo ? null : 801});
+      expect(loads, 2);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
