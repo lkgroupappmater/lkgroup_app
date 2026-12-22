@@ -9,7 +9,7 @@ import {planDeliveryBlocks, deliveryNumber} from './shared-delivery-blocks.mjs';
 import {unknownPrefixZone,unknownZoneCondition} from './unknown-zone.mjs';
 import {rewriteWorksheetRows,worksheetIdentityRange} from './worksheet-rows.mjs';
 import {captureSharedFormulaMasters,restoreSharedFormulaMasters,recoverDeliverySelectorMasters} from './workbook-integrity.mjs';
-export const ID_WORKBOOK_VERSION='2026-11-25.pinned-fonts-discount-identities-v18';
+export const ID_WORKBOOK_VERSION='2026-12-22.delivery-evidence-v21';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const xml=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 const unxml=v=>String(v??'').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&apos;',"'").replaceAll('&amp;','&');
@@ -84,6 +84,27 @@ function newSheet(files,name,rows,{widths=[],inputColumns=[],hiddenColumns=[]}={
  files[path]=bytes(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${col(columns-1)}${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="22"/><cols>${Array.from({length:columns},(_,i)=>`<col min="${i+1}" max="${i+1}" width="${widths[i]??24}" customWidth="1"${hiddenColumns.includes(i+1)?' hidden="1"':''}/>`).join('')}</cols><sheetData>${rows.map((r,i)=>`<row r="${i+1}"${i<4?' ht="30" customHeight="1"':''}>${r.map((v,j)=>cell(col(j+(i<4?firstVisible:0))+(i+1),v,i<5?headerStyle:bodyStyle)).join('')}</row>`).join('')}</sheetData><autoFilter ref="A5:${col(columns-1)}${last}"/><mergeCells count="4">${[1,2,3,4].map(r=>`<mergeCell ref="${col(firstVisible)}${r}:${col(lastVisible)}${r}"/>`).join('')}</mergeCells>${validations?`<dataValidations count="${inputColumns.length}">${validations}</dataValidations>`:''}</worksheet>`);
  return path;
 }
+// Optional evidence for review only. Splitting before normalization preserves
+// line breaks. Compare a numbered variant only with the unsuffixed name.
+function reviewNames(values){
+ const parts=[],stems=[];
+ const valid=k=>k.length>=2&&!/^[a-z]{1,3}$/.test(k)&&/\p{L}/u.test(k);
+ for(const value of values)for(const label of String(value??'').split(/[/,;|\r\n]+/)){
+  const k=nameKey(label),stem=k.replace(/[0-9]+$/,'');
+  if(valid(k))parts.push(k);
+  if(stem!==k&&valid(stem))stems.push(stem);
+ }
+ return {parts,stems};
+}
+function reviewReason(m){
+ if(m.review?.approved)return '관리자 승인';
+ if(m.exact&&m.phone)return '이름·연락처 일치';
+ if(m.uniqueCustomer)return '통합 고객 ID 일치';
+ if(m.sameCustomer)return '동일 고객 ID · 배송지 확인 필요';
+ if(m.phone)return '연락처 일치 · 이름 확인 필요';
+ if(m.exact)return '이름 일치 · 연락처 확인 필요';
+ return m.numbered?'이름 뒤 숫자 차이 · 확인 필요':'복수 이름 중 한 이름 일치 · 확인 필요';
+}
 const recoveredOrder=rows=>Math.min(...rows.filter(r=>unknownPrefixZone(r.consignee_name)&&Number(r.recipient_recovered_order)>0).map(r=>Number(r.recipient_recovered_order)),Infinity);
 export function makeIdentityTables(context,{prefix,shipments=[],deliveryRefs=new Map(),deliveryRefFormulas=new Map(),cargoLast=1005,cargo=true}={}){
  const customers=context.customers.filter(c=>!specialName(c.name)&&!/수취인\s*불명/.test(c.name)),byId=new Map(customers.map(c=>[c.id,c])),byNumber=new Map(customers.map(c=>[c.customer_no,c]));
@@ -142,8 +163,8 @@ export function makeIdentityTables(context,{prefix,shipments=[],deliveryRefs=new
  }
  const pairs=new Map([...keys.values()].map(r=>[r[0],{name:r[1],phone:r[2]}]));
  for(const s of shipments)pairs.set(matchKey(s.consignee_name,s.consignee_phone),{name:s.consignee_name,phone:s.consignee_phone});
- const delivery=[['배송 매칭 확인'],['같은 연락처·한글/영문 이름 차이는 확인 후보입니다. F열에서 배송 프로필 번호를 선택해 확정합니다.'],['후보에 없는 배송지는 앱·웹 배송 목록에서 먼저 수정하세요. 고객 ID는 통합하지 않습니다.'],['확인 결과는 Excel 업로드 후 앱·웹 DB와 함께 반영됩니다.'],['매칭 Key','확정 배송 참조','자동 확인 참조','매칭 상태','확인 후보 (프로필 번호 / 고객명)','확인할 프로필 번호','입고 고객명','입고 연락처','후보 번호 목록','프로필 번호','참조','고객명','수령인','연락처','Type','업체','주소','자료 지문','전체 연락처 비교']];
- const profiles=context.deliveries??[];
+ const delivery=[['배송 매칭 확인'],['고객 ID와 배송지는 따로 확인합니다. E열에서 사유와 배송지를 검토한 뒤 F열에서 프로필 번호를 선택하세요.'],['후보에 없는 배송지는 앱·웹 배송 목록에서 먼저 수정하세요. 고객 ID는 통합하지 않습니다.'],['확인 결과는 Excel 업로드 후 앱·웹 DB와 함께 반영됩니다.'],['매칭 Key','확정 배송 참조','자동 확인 참조','매칭 상태','확인 후보 (프로필 번호 / 고객명 / 수령인 / 업체 / 근거)','확인할 프로필 번호','입고 고객명','입고 연락처','후보 번호 목록','프로필 번호','참조','고객명','수령인','연락처','Type','업체','주소','자료 지문','전체 연락처 비교']];
+ const profiles=(context.deliveries??[]).filter(d=>d.active!==false);
  // Normalize each profile once, retaining the same matching and review rules.
  // Only complete registry/alias pairs establish identity. Do not infer it from
  // a shared phone, a recipient token, or an unreviewed source association.
@@ -152,23 +173,25 @@ export function makeIdentityTables(context,{prefix,shipments=[],deliveryRefs=new
  for(const c of customers)if(c.name_key&&c.phone_key)addDeliveryIdentity(c.name_key+'|p'+c.phone_key,c.id);
  for(const a of context.aliases??[])if(a.name_key&&a.phone_key&&byId.has(a.customer_registry_id))addDeliveryIdentity(a.name_key+'|p'+a.phone_key,a.customer_registry_id);
  const deliveryIdentity=(name,phone)=>deliveryIdentityKeys.get(matchKey(name,phone));
- const normalizedProfiles=profiles.map(d=>({d,names:[d.customer_name,d.alternate_name,d.company_name].map(nameKey).filter(Boolean),phones:phoneTokens(d.phone_display||d.phone),customerId:deliveryIdentity(d.customer_name,d.phone_display||d.phone)}));
+ const normalizedProfiles=profiles.map(d=>({d,...reviewNames([d.customer_name,d.alternate_name,d.company_name]),names:[d.customer_name,d.alternate_name,d.company_name].map(nameKey).filter(Boolean),phones:phoneTokens(d.phone_display||d.phone),customerId:deliveryIdentity(d.customer_name,d.phone_display||d.phone)}));
  const profileCounts=new Map();
  for(const p of normalizedProfiles)if(p.customerId)profileCounts.set(p.customerId,(profileCounts.get(p.customerId)||0)+1);
  const reviewsByPair=new Map();
  for(const review of context.reviews??[]){const key=JSON.stringify([review.name_key,review.phone_key]);if(!reviewsByPair.has(key))reviewsByPair.set(key,[]);reviewsByPair.get(key).push(review);}
  const reference=id=>deliveryRefFormulas.has(id)?formula(deliveryRefFormulas.get(id),deliveryRefs.get(id)||''):deliveryRefs.get(id)||'';
  for(const [key,pair] of pairs){
-  const n=nameKey(baseName(pair.name)),phones=phoneTokens(pair.phone),customerId=deliveryIdentity(pair.name,pair.phone),reviews=reviewsByPair.get(JSON.stringify([nameKey(pair.name),phoneKey(pair.phone)]))??[],matches=normalizedProfiles.map(({d,names,phones:profilePhones,customerId:profileCustomerId})=>{
-   const exact=names.includes(n),phone=profilePhones.some(p=>phones.includes(p)),partial=n.length>=2&&names.some(x=>x.length>=2&&(x.includes(n)||n.includes(x)));
+  const raw=baseName(pair.name),n=nameKey(raw),evidence=reviewNames([raw]);
+  const validName=n&&!/[?*＊？]/.test(raw)&&!['수취인불명','미상','unknown','불명'].includes(n)&&/[\p{L}0-9]/u.test(n)&&!(!specialName(pair.name)&&/수취인\s*불명/.test(raw));
+  const phones=phoneTokens(pair.phone),customerId=deliveryIdentity(pair.name,pair.phone),reviews=reviewsByPair.get(JSON.stringify([nameKey(pair.name),phoneKey(pair.phone)]))??[],matches=(validName?normalizedProfiles:[]).map(({d,names,parts,stems,phones:profilePhones,customerId:profileCustomerId})=>{
+   const exact=names.includes(n),phone=profilePhones.some(p=>phones.includes(p)),numbered=evidence.stems.some(x=>parts.includes(x))||stems.some(x=>evidence.parts.includes(x)),partial=numbered||evidence.parts.some(x=>parts.includes(x));
    const review=reviews.find(r=>r.delivery_profile_id===d.id&&r.profile_fingerprint===d.fingerprint);
    const sameCustomer=!!customerId&&customerId===profileCustomerId;
-   return {d,exact,phone,partial,review,sameCustomer,uniqueCustomer:sameCustomer&&profileCounts.get(customerId)===1};
+   return {d,exact,phone,partial,numbered,review,sameCustomer,uniqueCustomer:sameCustomer&&profileCounts.get(customerId)===1};
   }).filter(m=>m.review?.approved!==false&&(m.exact||m.phone||m.partial||m.sameCustomer||m.review?.approved));
   const confirmed=matches.filter(m=>m.review?.approved===true||m.exact&&m.phone||m.uniqueCustomer).sort((a,b)=>Number(b.review?.approved===true)-Number(a.review?.approved===true)||Number(b.review?.approved===true||b.exact&&b.phone)-Number(a.review?.approved===true||a.exact&&a.phone)||Number(b.d.delivery_type==='province')-Number(a.d.delivery_type==='province')||Number(b.d.preferred)-Number(a.d.preferred)||Number(b.d.source_row||b.d.source_no||0)-Number(a.d.source_row||a.d.source_no||0)||b.d.id-a.d.id)[0];
   const row=delivery.length+1,ref=confirmed?deliveryRefs.get(confirmed.d.id)||'':'',candidates=matches.map(m=>m.d);
   const fp=profiles[row-6],profile=fp?[fp.id,reference(fp.id),fp.customer_name,fp.alternate_name,fp.phone_display||fp.phone,fp.delivery_type,fp.local_company,fp.destination_address,fp.fingerprint||'',phoneTokens(fp.phone_display||fp.phone).map(p=>'|p'+p+'|').join('')]:[];
-  delivery.push([key,formula(`IF(F${row}="",C${row},IF(ISNUMBER(SEARCH("|"&F${row}&"|",I${row})),IFERROR(INDEX($K$6:$K$${5+profiles.length},MATCH(F${row},$J$6:$J$${5+profiles.length},0)),""),""))`,ref),confirmed?reference(confirmed.d.id):'',formula(`IF(B${row}<>"","확정",IF(E${row}<>"","확인 필요","일반"))`,ref?'확정':candidates.length?'확인 필요':'일반'),candidates.map(d=>`${d.id} / ${d.customer_name} / ${d.alternate_name} / ${d.local_company}`).join('\n'),'',pair.name,pair.phone,candidates.map(d=>'|'+d.id+'|').join(''),...profile]);
+  delivery.push([key,formula(`IF(F${row}="",C${row},IF(ISNUMBER(SEARCH("|"&F${row}&"|",I${row})),IFERROR(INDEX($K$6:$K$${5+profiles.length},MATCH(F${row},$J$6:$J$${5+profiles.length},0)),""),""))`,ref),confirmed?reference(confirmed.d.id):'',formula(`IF(B${row}<>"","확정",IF(E${row}<>"","확인 필요","일반"))`,ref?'확정':candidates.length?'확인 필요':'일반'),matches.map(m=>[m.d.id,m.d.customer_name,m.d.alternate_name,m.d.local_company,reviewReason(m)].join(' / ')).join('\n'),'',pair.name,pair.phone,candidates.map(d=>'|'+d.id+'|').join(''),...profile]);
  }
  for(let i=delivery.length-5;i<profiles.length;i++){const d=profiles[i];delivery.push(['','','','','','','','','',d.id,reference(d.id),d.customer_name,d.alternate_name,d.phone_display||d.phone,d.delivery_type,d.local_company,d.destination_address,d.fingerprint||'',phoneTokens(d.phone_display||d.phone).map(p=>'|p'+p+'|').join('')]);}
  return {ids,controls,delivery,unusedNumbers:context.unused_customer_numbers??[]};
@@ -177,7 +200,7 @@ const strip=(expr,tokens)=>tokens.reduce((out,t)=>`SUBSTITUTE(${out}&"",${typeof
 export function identityCargoFormulas(r,last,idLast,controlLast,deliveryLast,prefix){
  const head=`SUBSTITUTE(TRIM(LEFT(E${r},FIND("/",E${r}&"/")-1))," ","")`;
  const special=`AND(ISNUMBER(FIND("/",E${r})),OR(${['수취인불명','비엔티엔픽업','시내픽업','운임따로지불'].map(v=>head+'="'+v+'"').join(',')}))`;
- const rawPhone=strip(`"p"&F${r}&""`,[' ','-','(',')','+','/','.',',',';',"'",{f:'CHAR(160)'},{f:'CHAR(9)'},{f:'CHAR(10)'},{f:'CHAR(13)'}]);
+ const rawPhone=strip(`"p"&F${r}&""`,[' ','-','(',')','+','/','.',',',';','|',"'",{f:'CHAR(160)'},{f:'CHAR(9)'},{f:'CHAR(10)'},{f:'CHAR(13)'}]);
  const rawPhoneRef=`BI${r}`;
  const phone=`IF(AND(LEFT(${rawPhoneRef},6)="p00856",LEN(${rawPhoneRef})>=14,LEN(${rawPhoneRef})<=16),"p0"&MID(${rawPhoneRef},7,99),IF(AND(LEFT(${rawPhoneRef},4)="p856",LEN(${rawPhoneRef})>=12,LEN(${rawPhoneRef})<=14),"p0"&MID(${rawPhoneRef},5,99),IF(AND(LEFT(${rawPhoneRef},5)="p0082",LEN(${rawPhoneRef})>=13,LEN(${rawPhoneRef})<=16),"p0"&MID(${rawPhoneRef},6,99),IF(AND(LEFT(${rawPhoneRef},3)="p82",LEN(${rawPhoneRef})>=11,LEN(${rawPhoneRef})<=14),"p0"&MID(${rawPhoneRef},4,99),${rawPhoneRef}))))`;
 

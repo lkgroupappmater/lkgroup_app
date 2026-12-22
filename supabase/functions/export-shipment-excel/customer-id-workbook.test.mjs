@@ -141,3 +141,70 @@ test('a saved discount contact edit updates its registered row even when the cha
  applyCustomerIdWorkbook(files,{customers:[],aliases:[],deliveries:[],discounts:[{id:41,excel_source_row:9,customer_name:'New member',company_name:'',phone:'0205555666602077778888',phone_display:'020-5555-6666 / 020 7777 8888',discount_percent:.2,special_discount_percent:0,group_name:'기업 할인',active:true}]},{base:true});
  const xml=d.decode(files['xl/worksheets/sheet1.xml']);assert.match(xml,/New member/);assert.match(xml,/020-5555-6666 \/ 020 7777 8888/);assert.doesNotMatch(xml,/Old member|Old company|02011112222/);assert.match(xml,/<c r="L9" s="0"><v>0.2<\/v>/);assert.match(xml,/<c r="AM9"><f>L9<\/f><v>0.1<\/v>/);
 });
+
+function deliveryCase(name,receiver,{fields={},aliases=[],decision=null}={}){
+ const phone='02000000001',name_key=name.toLowerCase().replace(/\s/g,'');
+ const person={id:'sample',customer_no:4321,name,name_key,phone,phone_key:phone};
+ const destination={id:801,customer_name:'Sample Depot',alternate_name:receiver,company_name:'',
+  phone:'02000000002',delivery_type:'province',source_row:8,fingerprint:'current',...fields};
+ const reviews=decision?[{name_key,phone_key:phone,delivery_profile_id:801,profile_fingerprint:'current',...decision}]:[];
+ const {ids,delivery}=makeIdentityTables({customers:[person],deliveries:[destination],aliases,reviews},
+  {prefix:'LKS',deliveryRefs:new Map([[801,'L|8']]),shipments:[{customer_no:4321,consignee_name:name,consignee_phone:phone}]});
+ const key=name_key+'|p'+phone;
+ assert.equal(ids.find(r=>r[0]===key)[3],4321);
+ const row=delivery.find(r=>r[0]===key);
+ return {reference:row[1].value,status:row[3].value,candidates:row[8]};
+}
+const ordinary={reference:'',status:'일반',candidates:''};
+const pending={reference:'',status:'확인 필요',candidates:'|801|'};
+const resolved={reference:'L|8',status:'확정',candidates:'|801|'};
+
+test('incidental substrings never create a delivery candidate for a registered customer',()=>{
+ for(const [input,receiver] of [['Marina Vale','Ma'],['Marina Vale','rina'],['Marina Vale','Vale'],
+  ['Mira','Mirabelle'],['해솔빛','해솔'],['Mira','Mira-West'],['Mira','X / Mirabel']]){
+  assert.deepEqual(deliveryCase(input,receiver),ordinary,JSON.stringify([input,receiver]));
+ }
+});
+
+test('only a complete delimited name meeting the minimum length is offered for review',()=>{
+ for(const separator of ['/',',',';','|','\r','\n','\r\n']){
+  const list=['Other','Mira','Third'].join(' '+separator+' ');
+  assert.deepEqual(deliveryCase('MIRA',list),pending,JSON.stringify(separator));
+  assert.deepEqual(deliveryCase(list,'Mira'),pending,JSON.stringify(separator));
+ }
+ assert.deepEqual(deliveryCase('해솔','가온 / 해솔'),pending);
+ assert.deepEqual(deliveryCase('해','가온 / 해'),ordinary);
+ assert.deepEqual(deliveryCase('Mia','Other / Mia'),ordinary);
+});
+
+test('numeric variants require one plain name with the same complete, sufficiently long stem',()=>{
+ for(const [input,receiver] of [['Mira 12','Mira'],['Mira','Mira12'],['해솔','해솔2']]){
+  assert.deepEqual(deliveryCase(input,receiver),pending,JSON.stringify([input,receiver]));
+ }
+ for(const [input,receiver] of [['Mira1','Mira12'],['Mira1','Mira2'],['Mi1ra','Mira'],['Mia1','Mia'],['해1','해']]){
+  assert.deepEqual(deliveryCase(input,receiver),ordinary,JSON.stringify([input,receiver]));
+ }
+});
+
+test('even short exact names and shared complete numbers still warrant review',()=>{
+ assert.deepEqual(deliveryCase('Ma','Ma'),pending);
+ const fields={phone_display:'020 0000 0002 / +856 20 0000 0001'};
+ assert.deepEqual(deliveryCase('Mira','Other / Mira',{fields}),pending);
+ assert.deepEqual(deliveryCase('Mira','Mira2',{fields}),pending);
+ assert.deepEqual(deliveryCase('Marina Vale','Other',{fields}),pending);
+ assert.deepEqual(deliveryCase('Marina Vale','Other',{fields:{phone_display:'02000000002 / 03000000001'}}),ordinary);
+});
+
+test('registered reverse name and alternate number identify one destination without changing billing ID',()=>{
+ const fields={customer_name:'Vale Marina'};
+ const aliases=[{customer_registry_id:'sample',name_key:'valemarina',phone_key:'02000000002'}];
+ assert.deepEqual(deliveryCase('Marina Vale','',{fields,aliases}),resolved);
+ assert.deepEqual(deliveryCase('Marina Vale','',{fields}),ordinary);
+});
+
+test('only current fingerprint decisions override the review rules',()=>{
+ assert.deepEqual(deliveryCase('Marina Vale','Ma',{decision:{approved:true}}),resolved);
+ assert.deepEqual(deliveryCase('Marina Vale','Ma',{decision:{approved:true,profile_fingerprint:'old'}}),ordinary);
+ assert.deepEqual(deliveryCase('Mira','Mira / Other',{decision:{approved:false}}),ordinary);
+ assert.deepEqual(deliveryCase('Mira','Mira / Other',{decision:{approved:false,profile_fingerprint:'old'}}),pending);
+});

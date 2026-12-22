@@ -2307,7 +2307,7 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
       {name: row.consignee_name || '', phone: row.consignee_phone || ''},
     ])).values()];
     const {data: deliveryMatches, error: deliveryMatchError} = await admin.rpc(
-      'lk_excel_delivery_matches', {p_route_key: routeKey, p_customers: customerSet},
+      'lk_excel_delivery_matches_scoped', {p_route_key: routeKey, p_year: shipmentYear, p_voyage: voyage, p_customers: customerSet},
     );
     if (deliveryMatchError) throw deliveryMatchError;
     const deliveryMap = new Map((deliveryMatches ?? []).map((m: Record<string, unknown>) => [JSON.stringify([m.name,m.phone]),m.id]));
