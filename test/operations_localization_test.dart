@@ -180,7 +180,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('수정'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(undo ? '결정 취소 · 다시 검토' : '이 배송지 선택'));
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      final choice = find.text(undo ? '결정 취소 · 다시 검토' : '이 배송지 선택');
+      await tester.ensureVisible(choice);
+      await tester.pumpAndSettle();
+      await tester.tap(choice);
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
       expect(find.text('배송 매칭 변경 확인'), findsOneWidget);

@@ -32,7 +32,7 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
   };
   List<_Row> _events = [];
   String _query = '', _error = '';
-  bool _loading = true, _busy = false, _canEdit = false;
+  bool _loading = true, _busy = false, _requesting = false, _canEdit = false;
   static const _bold = TextStyle(fontWeight: FontWeight.bold);
 
   List<_Row> _rows(dynamic value) =>
@@ -192,12 +192,13 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
   Future<void> _edit(_Row event) async {
     if (_busy || !_canEdit || event['is_current'] != true) return;
     FocusScope.of(context).unfocus();
-    setState(() => _busy = true);
+    setState(() { _busy = true; _requesting = true; });
     late String message;
     try {
       final params = {'p_event_id': event['id']};
       final data = await widget.request('admin_delivery_review_options', params);
       if (!mounted) return;
+      setState(() => _requesting = false);
       final options = _rows(data['candidates']);
       final token = data['token'];
       if (token is! String || token.isEmpty) throw StateError('REVIEW_UNAVAILABLE');
@@ -205,6 +206,7 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
       if (!mounted || choice == null) return;
       final approved = options.where((c) => c['id'] == data['approved_id']).firstOrNull;
       if (await _confirm(event, choice, approved) != true || !mounted) return;
+      setState(() => _requesting = true);
       await widget.request('admin_correct_delivery_review', {
         ...params, 'p_token': token, 'p_profile_id': choice['id'],
       });
@@ -221,7 +223,7 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
               'Could not verify this change. Check history before retrying.',
               'ບໍ່ສາມາດຢືນຢັນຜົນ. ກະລຸນາກວດປະຫວັດຄືນ.');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() { _busy = false; _requesting = false; });
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -243,7 +245,7 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
             hintText: _text('고객명 · ID · 명세서 · 처리자', 'Name, ID, receipt or operator', 'ຊື່, ລະຫັດ, ໃບບິນ ຫຼື ຜູ້ດຳເນີນງານ'),
           ), onChanged: (text) => setState(() => _query = text)),
         ])),
-        if (_busy) const LinearProgressIndicator(),
+        if (_requesting) const LinearProgressIndicator(),
         Expanded(child: _loading ? const Center(child: CircularProgressIndicator())
           : visible.isEmpty ? Center(child: Text(_error.isNotEmpty ? _error :
               _text('표시할 처리 이력이 없습니다.', 'No matching history.', 'ບໍ່ມີປະຫວັດທີ່ກົງກັນ')))
