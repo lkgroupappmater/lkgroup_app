@@ -108,10 +108,9 @@ class _ExcelStatementControlsState extends State<ExcelStatementControlsScreen> {
           Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
             Text(_l('배송 매칭 확인 필요 ${_data?['review_count'] ?? 0}건'), style: TextStyle(color: (_data?['review_count'] ?? 0) > 0 ? Colors.deepOrange : null, fontWeight: FontWeight.bold)),
             if (_data != null && (int.tryParse(widget.batch.voyage) ?? 0) > 0)
-              TextButton.icon(
+              TextButton(
                 onPressed: _busy ? null : _history,
-                icon: const Icon(Icons.history),
-                label: Text(DeliveryReviewHistoryScreen.title(widget.language)),
+                child: Text(DeliveryReviewHistoryScreen.title(widget.language)),
               ),
           ]),
           Text(_l('이름·전화번호 중 하나만 비슷하면 직접 확인합니다. 인쇄 전 번호를 잠그면 재연산에도 해당 번호가 유지됩니다.')),

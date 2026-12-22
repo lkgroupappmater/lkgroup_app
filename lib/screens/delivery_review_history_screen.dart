@@ -120,10 +120,9 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
           Text(_text('변경 후', 'After', 'ຫຼັງປ່ຽນ')),
         ],
         if (e['candidate'] != null || e['previous'] == null) _details(e['candidate']),
-        if (editable) Align(alignment: Alignment.centerRight, child: OutlinedButton.icon(
+        if (editable) Align(alignment: Alignment.centerRight, child: OutlinedButton(
           onPressed: _busy ? null : () => _edit(e),
-          icon: const Icon(Icons.edit_outlined),
-          label: Text(_text('수정', 'Edit', 'ແກ້ໄຂ')),
+          child: Text(_text('수정', 'Edit', 'ແກ້ໄຂ')),
         )),
       ]),
     ));
@@ -138,8 +137,8 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
         child: ListView(padding: const EdgeInsets.all(16), children: [
           Text(widget.scope, style: _bold),
           Text(_incoming(event)),
-          TextButton.icon(onPressed: () => Navigator.pop(sheet, <String, dynamic>{}),
-            icon: const Icon(Icons.undo), label: Text(_undo)),
+          TextButton(onPressed: () => Navigator.pop(sheet, <String, dynamic>{}),
+            child: Text(_undo)),
           for (final c in options) ...[
             const Divider(),
             if (excluded.contains(c['id']))
@@ -235,13 +234,13 @@ class _DeliveryReviewHistoryState extends State<DeliveryReviewHistoryScreen> {
     final visible = _events.where(_matches).toList();
     return Scaffold(
       appBar: AppBar(title: Text(DeliveryReviewHistoryScreen.title(widget.language)), actions: [
-        IconButton(onPressed: _busy || _loading ? null : _load, icon: const Icon(Icons.refresh)),
+        TextButton(onPressed: _busy || _loading ? null : _load,
+          child: Text(_text('새로고침', 'Refresh', 'ໂຫຼດໃໝ່'))),
       ]),
       body: SafeArea(child: Column(children: [
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Column(children: [
           Text('${widget.scope} · UTC+7', style: _bold),
           TextField(decoration: InputDecoration(
-            prefixIcon: const Icon(Icons.search),
             hintText: _text('고객명 · ID · 명세서 · 처리자', 'Name, ID, receipt or operator', 'ຊື່, ລະຫັດ, ໃບບິນ ຫຼື ຜູ້ດຳເນີນງານ'),
           ), onChanged: (text) => setState(() => _query = text)),
         ])),
