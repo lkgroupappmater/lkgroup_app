@@ -24,8 +24,16 @@ void main() {
     await tester.drag(find.byKey(const ValueKey('registry-list')), const Offset(0, -700)); await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.byKey(const ValueKey('registry-search'))), before);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('quick-name-row10')), 250, scrollable: find.descendant(of: find.byKey(const ValueKey('registry-list')), matching: find.byType(Scrollable)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('quick-name-row10')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-name-row10')).hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('quick-name-row10'))); await tester.pumpAndSettle();
     expect(queries.last['query'], 'Name 10'); expect(queries.last['conflicts_only'], false);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('quick-phone-row1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-phone-row1')).hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('quick-phone-row1'))); await tester.pumpAndSettle();
     expect(queries.last['query'], '0001'); expect(tester.takeException(), isNull);
   });
