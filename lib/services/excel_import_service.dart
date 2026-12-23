@@ -286,6 +286,12 @@ class ExcelImportService {
             continue;
           }
 
+          // A lookup warning is not a final bill number or a populated row.
+          if (RegExp(r'^(?:[A-Z]+\s+\d{4,5}\s+\(임시\)|ID\s*확인\s*필요)$')
+              .hasMatch('${map['receipt_number'] ?? ''}'.trim())) {
+            map.remove('receipt_number');
+          }
+
           // 미사용 예약행(S001 등)만 있는 빈 행은 업로드하지 않습니다.
           final hasBusinessData = [
             map['invoice_number'],
@@ -321,13 +327,6 @@ class ExcelImportService {
           final receivedAtRaw = '${map['received_at'] ?? ''}'.trim();
           if (receivedAtRaw.isNotEmpty) {
             map['received_at'] = _normaliseExcelDateValue(receivedAtRaw);
-          }
-
-          // Workbook-local temporary numbers are never customer identities or
-          // requested final bill numbers. The shared DB assigns both on import.
-          if (RegExp(r'^[A-Z]+\s+\d{4,5}\s+\(임시\)$')
-              .hasMatch('${map['receipt_number'] ?? ''}'.trim())) {
-            map.remove('receipt_number');
           }
 
           (boxRows[box.toLowerCase()] ??= <int>[]).add(index + 1);

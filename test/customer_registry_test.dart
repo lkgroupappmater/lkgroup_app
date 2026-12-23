@@ -114,4 +114,75 @@ testWidgets('reviewed auto merge excludes unchecked IDs and requires delivery co
     filter.field = 'customer_code'; filter.query = 'ID 3'; expect(filter.matches(row), true);
     filter.field = 'consignee_phone'; filter.query = '5678'; expect(filter.matches(row), true);
   });
+
+  for (final stale in [false, true]) {
+    testWidgets('unlinked single customer, voyage review and refresh (stale $stale)', (tester) async {
+      largeView(tester);
+      const candidate = {
+        'route': 'Sea', 'year': 2026, 'voyage': '11',
+        'name': 'Applicant', 'phone': '000', 'boxes': ['T001', 'T003'],
+        'ids': [21, 24], 'count': 2, 'from_codes': <String>[],
+        'before_numbers': ['ID 확인 필요'], 'after_number': 'SEA 0003',
+        'exact': false, 'token': 'selected',
+      };
+      final writes = <Map<String, dynamic>>[];
+      final searches = <String>[];
+      var loads = 0;
+      await tester.pumpWidget(MaterialApp(home: CustomerRegistryScreen(callApi: (method, args) async {
+        if (method == 'customers_list') {
+          loads++;
+          return {'customers': [{...rows.first, 'source_count': 0}], 'total': 1, 'summary': {}};
+        }
+        if (method == 'admin_customer_shipment_matches') {
+          expect(args['p_target'], 'customer0');
+          searches.add(args['p_query'] as String);
+          return {
+            'target': {'id': 'customer0', 'code': 'LK 0003', 'name': 'Customer 0', 'phone': '000'},
+            'items': [
+              {...candidate, 'token': null, 'reason': 'locked', 'voyage': '10'},
+              if (searches.length > 1) candidate,
+            ],
+            'more': false,
+          };
+        }
+        expect(method, 'admin_link_customer_shipments');
+        writes.add(args);
+        if (stale) throw StateError('MATCH_STALE');
+        return {'count': 2};
+      })));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('항차 화물 연결'));
+      await tester.pumpAndSettle();
+      expect(find.text('화물 또는 번호가 잠겨 있습니다.'), findsOneWidget);
+      expect(find.text('연결 검토'), findsNothing);
+      await tester.enterText(find.byType(TextField), ' T001 ');
+      await tester.tap(find.text('조회'));
+      await tester.pumpAndSettle();
+      expect(searches, ['', 'T001']);
+      await tester.tap(find.text('연결 검토'));
+      await tester.pumpAndSettle();
+      expect(find.text('화물 연결 확인'), findsOneWidget);
+      expect(find.textContaining('T001, T003'), findsWidgets);
+      expect(find.textContaining('LK 0003 · SEA 0003'), findsWidgets);
+      expect(find.textContaining('같은 고객인지'), findsWidgets);
+      expect(writes, isEmpty);
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      await tester.tap(find.text('연결 검토'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('이 항차에 연결'));
+      await tester.pumpAndSettle();
+      expect(writes.single, {'p_target': 'customer0', 'p_ids': [21, 24], 'p_token': 'selected'});
+      if (stale) {
+        expect(find.text('자료가 변경됐습니다. 다시 조회하세요.'), findsOneWidget);
+        expect(find.text('연결 검토'), findsNothing);
+        expect(loads, 1);
+      } else {
+        expect(find.byKey(const ValueKey('registry-search')), findsOneWidget);
+        expect(loads, 2);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

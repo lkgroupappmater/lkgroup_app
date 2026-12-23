@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'customer_registry_bulk_editor.dart';
 import 'customer_registry_auto_merge.dart';
+import 'customer_shipment_link_screen.dart';
+import '../services/supabase_service.dart';
 import '../core/app_language.dart';
 import '../core/waybill_intake_text.dart';
 import '../services/domestic_tracking_service.dart';
@@ -27,7 +29,7 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
   CustomerRow _summary = {};
   final Map<String, CustomerRow> _selected = {};
   Future<CustomerRow> _call(String action, CustomerRow body) => widget.callApi?.call(action, body) ?? WaybillIntakeService.call(action, body);
-  bool _busy = false, _conflicts = false, _mismatches = false, _more = false;
+  bool _busy = false, _conflicts = false, _mismatches = false, _more = false, _linkOpen = false;
   int _page = 0, _total = 0;
   String? _message, _owner;
   String t(String k) => intakeText(widget.language, k);
@@ -99,6 +101,32 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _RegistryDetail(id: '${c['id']}', language: widget.language)));
     if (valid) await _load();
   }
+  // customers_list and both shipment RPCs independently require an active admin.
+  Future<void> _link(CustomerRow c) async {
+    if (_busy || _linkOpen || _bulkRows != null || !valid) return;
+    _linkOpen = true;
+    try {
+      final count = await Navigator.of(context).push<int>(MaterialPageRoute(builder: (_) =>
+        CustomerShipmentLinkScreen(
+          language: widget.language, targetId: c['id'] as String,
+          request: (method, params) async {
+            if (!valid) throw StateError('Session changed');
+            if (widget.callApi != null) return widget.callApi!(method, params);
+            if (_owner == null) throw StateError('Signed out');
+            final result = await SupabaseService.client.rpc(method, params: params);
+            if (!valid) throw StateError('Session changed');
+            return CustomerRow.from(result as Map);
+          },
+        )));
+      if (!valid || count == null) return;
+      _selected.remove(c['id']);
+      await _load();
+      if (valid) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(CustomerShipmentLinkScreen.saved(widget.language, count))));
+    } finally {
+      _linkOpen = false;
+    }
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(t('customers')), actions: [
@@ -146,7 +174,11 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
             Expanded(child: TextButton(key: ValueKey('quick-phone-${c['id']}'), onPressed: _busy || '${c['phone'] ?? ''}'.replaceAll(RegExp(r'\D'), '').length < 4 ? null : () { final phone = '${c['phone']}'.replaceAll(RegExp(r'\D'), ''); _quickSearch(phone.substring(phone.length - 4)); }, child: Align(alignment: Alignment.centerLeft, child: Text('${c['phone'] ?? ''}', style: const TextStyle(fontSize: 13))))),
             TextButton(onPressed: _busy ? null : () => _detail(c), child: Text(t('reviewStatus'), style: const TextStyle(fontSize: 12))),
           ]),
-          Text('${t('sourceRows')} ${c['source_count']} · ${t('duplicates')} ${(c['duplicates'] as List? ?? []).length} · ${t('mismatches')} ${c['mismatch_count'] ?? 0}', style: const TextStyle(fontSize: 11)),
+          Row(children: [
+            Expanded(child: Text('${t('sourceRows')} ${c['source_count']} · ${t('duplicates')} ${(c['duplicates'] as List? ?? []).length} · ${t('mismatches')} ${c['mismatch_count'] ?? 0}', style: const TextStyle(fontSize: 11))),
+            TextButton(onPressed: _busy || _bulkRows != null ? null : () => _link(c),
+              child: Text(CustomerShipmentLinkScreen.title(widget.language), style: const TextStyle(fontSize: 12))),
+          ]),
         ]))),
       ])),
       if (constraints.maxHeight > 160) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [TextButton(onPressed: _busy || _page == 0 ? null : () { _page--; if (_listScroll.hasClients) _listScroll.jumpTo(0); _load(); }, child: Text(t('prev'))), TextButton(onPressed: _busy || !_more ? null : () { _page++; if (_listScroll.hasClients) _listScroll.jumpTo(0); _load(); }, child: Text(t('more')))]),
