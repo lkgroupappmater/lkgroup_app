@@ -86,7 +86,8 @@ class FreightService {
     final exchange = await ExchangeRateService.instance.fetch();
     final lines = <FreightLineResult>[];
     final policyCache = <String, FreightPolicy>{};
-    final overrideCache = <String, Map<String, dynamic>?>{};
+    final overrideCache =
+        <(String, int?, String, String, String, String), Map<String, dynamic>?>{};
     final manualDiscountCache = <String, Map<String, dynamic>?>{};
 
     for (final row in shipments) {
@@ -114,8 +115,11 @@ class FreightService {
       final voyage = '${row['voyage'] ?? ''}';
       final receiptNumber = '${row['receipt_number'] ?? ''}'.trim();
 
-      final cacheKey =
-          '$routeKey|${year ?? ''}|$voyage|$receiptNumber|${_digits(phone)}|${name.trim().toLowerCase()}';
+      // Each alias and phone separator is meaningful to the discount RPC.
+      // Only the server removes titles and only for the discount comparison.
+      final cacheKey = (
+        routeKey, year, voyage, receiptNumber, name.trim(), phone.trim(),
+      );
       final override = overrideCache.containsKey(cacheKey)
           ? overrideCache[cacheKey]
           : await _customerOverride(
@@ -278,64 +282,7 @@ class FreightService {
       },
     );
     return raw is Map ? Map<String, dynamic>.from(raw) : null;
-
   }
-
-  static List<String> _nameTokens(String value) => value
-      .replaceAll(RegExp(r'[\?\*]+'), '/')
-      .split(RegExp(r'[/,;|()]+'))
-      .map((e) => e.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '))
-      .where((e) => e.isNotEmpty)
-      .toSet()
-      .toList(growable: false);
-
-  static int _nameMatchRank(String value, String candidate) {
-    final a = _nameTokens(value).toSet();
-    final b = _nameTokens(candidate).toSet();
-    if (a.isEmpty || b.isEmpty) return 9999;
-
-    final overlap = a.intersection(b);
-    if (overlap.isEmpty) return 9999;
-
-    if (a.length == b.length && a.containsAll(b) && b.containsAll(a)) {
-      return 0;
-    }
-    if (a.containsAll(b)) return 10 + (a.length - b.length);
-    if (b.containsAll(a)) return 30 - b.length.clamp(0, 20);
-    return 50 - overlap.length.clamp(0, 20);
-  }
-
-  static bool _nameMatches(
-    String value,
-    Iterable<String> candidates,
-  ) =>
-      candidates.any(
-        (candidate) =>
-            candidate.trim().isNotEmpty &&
-            _nameMatchRank(value, candidate) < 9999,
-      );
-
-  static bool _phoneMatches(String a, String b) {
-    final aa = _digits(a);
-    final bb = _digits(b);
-    if (aa.isNotEmpty && bb.isNotEmpty) {
-      if (aa == bb) return true;
-      if (aa.length >= 8 && bb.length >= 8) {
-        return aa.substring(aa.length - 8) ==
-            bb.substring(bb.length - 8);
-      }
-      return false;
-    }
-
-    // Some confirmed BASE identities use a non-numeric token such as CEO.
-    // This is still a strong phone/identity match: exact token on both sides.
-    final rawA = a.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
-    final rawB = b.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
-    return rawA.isNotEmpty && rawA == rawB;
-  }
-
-  static String _digits(String value) =>
-      value.replaceAll(RegExp(r'[^0-9]'), '');
 
   static int? _intOrNull(dynamic value) {
     if (value is num) return value.toInt();

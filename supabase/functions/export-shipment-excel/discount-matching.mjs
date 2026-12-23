@@ -1,8 +1,11 @@
 // Discount identities only. Delivery/customer-registration matching is separate.
 import {excelIdentity,recoveredName} from './receipt-order.mjs';
-export const DISCOUNT_MATCH_VERSION = '2026-11-24.unordered-rule-name-phone-v5';
+export const DISCOUNT_MATCH_VERSION = '2026-12-23.discount-titles-v6';
 const lines = value => String(value ?? '').replace(/\\r\\n|\\n|\\r/g, '\n').replace(/[／]/g, '/');
+// Match before removing spaces and dots so Missy and Mrinal stay distinct.
+// This key is for one already-split discount alias, never the displayed name.
 export const discountNameKey = value => String(value ?? '').toLowerCase()
+  .replace(/^\s*(?:miss|mrs|mr|ms)(?:\.|\s+|$)/, '')
   .replace(/대표님|사장님|대표|사장|님/g, '').replace(/[\s\u00a0\-\/().,'"\[\]]/g, '');
 export const discountNameParts = value => lines(value).split(/[/;|,\r\n()]+/).map(discountNameKey).filter(Boolean);
 export function discountPhoneKey(value) {

@@ -22,6 +22,9 @@ for(const name of ['시험회원B','시험회원C','시험회원D','시험회원
 inputs.push({name:'수령인/시험회원I',phone:'02033330001'},{name:'시험회원I/수령인',phone:'02033330002'},{name:'수령인/시험회원C/기타',phone:'02099999991 / 02022220006 / 02099999992'},{name:'시험회원A2',phone:'02011110001'},{name:'시험회원B',phone:'02033330001'});
 inputs.push(...['2','3','25','001','12345678901234567890'].map(suffix=>({name:'수령인/시험회원C'+suffix+'/기타',phone:'02022220006'})),{name:'시험회원C2Extra',phone:'02022220006'},{name:'시험회원C25',phone:'02099999999'});
 inputs.push({name:'Sample Association',phone:'02022220001'},{name:'시험회원I',phone:'02033330002'},{name:'시험회원A',phone:'+856 20 1111 0001'},{name:'시험회원A',phone:'02099999999'},{name:'시험회원A',phone:''},{name:'다른 고객',phone:'02011110001'},{name:'시험회원A',phone:'02099999999 / 02011110001'},{name:'새 회원',phone:'02011112222'},{name:'새 회원',phone:'02033334444'},{name:'새 회원',phone:'02077778888'});
+// Native formula and server-equivalent matcher must agree on title boundaries.
+for(const name of ['mIsS Sample Company','Mr.Sample Company','Other / Mrs. Sample Company25','Ms\u00a0Sample Company','Missy Sample Company','Mrinal'])inputs.push({name,phone:'02011110002'});
+inputs.push({name:'Miss Sample Company',phone:'02099999999'});
 // Exercise the last cargo row of the Sea BASE, beyond the source chart range.
 inputs.push({name:'Sample Company/시험회원A',phone:'02011110001',row:1010});
 // Returned desktop workbook rows: both registered phones must recalculate.

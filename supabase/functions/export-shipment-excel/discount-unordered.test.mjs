@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {discountMatchRank,discountPhoneTokens} from './discount-matching.mjs';
+import {discountMatchRank,discountNameParts,discountPhoneTokens} from './discount-matching.mjs';
 
 const rule={customer_name:'Member A/Member B/Member C(Member D)',company_name:'Example Association',phone_display:'020 1111 0001 / 020 1111 0002 / 020 1111 0003 / 020 1111 0004 / 020 1111 0005 / 020 1111 0006'};
 test('every registered member matches every phone in the same discount row',()=>{
@@ -30,4 +30,27 @@ test('receipt suffix digits do not require separate discount aliases',()=>{
  assert.equal(discountMatchRank('AB25','02011110001',numbered),9999);
  assert.equal(discountMatchRank('Member A2','02099990001',rule),9999);
  assert.equal(discountMatchRank('Member A2Extra','02011110001',rule),9999);
+});
+
+test('discount titles are ignored on either side for each alias, with the same full phone requirement',()=>{
+ const registered={customer_name:'Other / Sample Name',company_name:'Sample Company',phone_display:'020 1111 0001 / 020 1111 0002'};
+ for(const title of ['Miss ','mIsS.  ','Mr.','MR\t','mrs. ','Ms\u00a0']){
+  assert.equal(discountMatchRank('  '+title+'Sample Name','02011110002',registered),0);
+  assert.equal(discountMatchRank('Other receiver ('+title+'Sample Name25)','+856 20 1111 0001',registered),0);
+  assert.equal(discountMatchRank('Other receiver / '+title+'Sample Company','02011110001',registered),1);
+  assert.equal(discountMatchRank(title+'Sample Name','02099999999',registered),9999);
+  assert.equal(discountMatchRank(title+'Sample Name','11110002',registered),9999);
+  const titled={...registered,customer_name:'Other / '+title+'Sample Name',company_name:title+'Sample Company'};
+  assert.equal(discountMatchRank('Sample Name','02011110001',titled),0);
+  assert.equal(discountMatchRank('Sample Company','02011110002',titled),1);
+ }
+});
+
+test('title matching preserves full words, embedded titles and original name boundaries',()=>{
+ assert.deepEqual(discountNameParts('Missy / Mrinal / MrsLee / MsLee / Miss-Name'),['missy','mrinal','mrslee','mslee','missname']);
+ assert.deepEqual(discountNameParts('Sample Mr. Lee (Ms. Test) / Miss Mr. Lee'),['samplemrlee','test','mrlee']);
+ assert.deepEqual(discountNameParts('Miss / Mr. ( Ms. ) / MRS'),[]);
+ assert.equal(discountMatchRank('Miss','02011110001',{...rule,customer_name:'Miss'}),9999);
+ assert.equal(discountMatchRank('Missy','02011110001',{...rule,customer_name:'Y'}),9999);
+ assert.equal(discountMatchRank('Mrinal','02011110001',{...rule,customer_name:'Inal'}),9999);
 });

@@ -1,29 +1,44 @@
-import {discountWorkbookSource,discountMatchRank,DISCOUNT_MATCH_VERSION} from './discount-matching.mjs';
-import {worksheetRowEntries,rewriteWorksheetRows} from './worksheet-rows.mjs';
+import {discountWorkbookSource,DISCOUNT_MATCH_VERSION} from './discount-matching.mjs';
+import {rewriteWorksheetRows} from './worksheet-rows.mjs';
 const enc=new TextEncoder(),dec=new TextDecoder(),text=b=>dec.decode(b),bytes=s=>enc.encode(s);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const formulaText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-export const DISCOUNT_FORMULA_STORAGE='unordered-array-selectors-v5';
+export const DISCOUNT_FORMULA_STORAGE='unordered-array-selectors-v6';
 const SHEET='_LK_Discount_Identity';
 // These ranges are on the helper itself. Keep their ordinary A1 references
 // short, including when each cargo row is written as an independent formula.
 const range=col=>`$${col}$3:$${col}$256`;
 const sub=(value,from,to)=>`SUBSTITUTE(${value},${typeof from==='object'?from.f:JSON.stringify(from)},${JSON.stringify(to)})`;
-function separators(value){
+function listSeparators(value){
  for(const token of ['\\r\\n','\\r','\\n','／',';',',','|',{f:'CHAR(13)'},{f:'CHAR(10)'}])value=sub(value,token,'/');
- for(const token of [' ',{f:'CHAR(160)'},{f:'CHAR(9)'},'-','.',"'"])value=sub(value,token,'');
  return value;
 }
 function memberBase(value){
- value=separators(value);
- for(const token of ['대표님','사장님','대표','사장','님'])value=sub(value,token,'');
- value=sub(sub(value,'(','|'),')','');
+ value=listSeparators(value);
+ // Literal nonbreaking spaces also work on systems where CHAR(160) differs.
+ for(const space of [{f:'CHAR(9)'},'\u00a0','\u2009','\u202f','\u3000'])value=sub(value,space,' ');
+ // All literal semicolons above are now slashes. Mark each alias start with
+ // a semicolon and pad its end so even a standalone title becomes empty.
+ value=sub(value,'/',' /;');
+ for(const bracket of ['(',')'])value=sub(value,bracket,' |;');
+ value=sub(`";"&LOWER(TRIM(${value}))&" "`,'; ',';');
+ // Match only the first word, before compacting punctuation and whitespace.
+ // Leave a space to prevent a second prefix from being stripped.
+ for(const title of ['miss','mrs','mr','ms']){
+  value=sub(value,';'+title+'.','; ');
+  value=sub(value,';'+title+' ','; ');
+ }
+ for(const token of [';',' ','-','.',"'",'대표님','사장님','대표','사장','님'])value=sub(value,token,'');
+ // Trim empty parenthesized aliases while retaining the chart group separator.
+ value=sub(`TRIM(${sub(value,'|',' ')})`,' ','|');
+ value=sub(sub(value,'|/','/'),'/|','/');
  // Slash plus a wrapped line break is one separator, not an empty member.
  for(let i=0;i<4;i++)value=sub(value,'//','/');
- return `"|"&LOWER(${value})&"|"`;
+ return `"|"&${value}&"|"`;
 }
 function phonesBase(value){
- value=separators(value);for(const token of ['+','(',')'])value=sub(value,token,'');
+ value=listSeparators(value);
+ for(const token of [' ',{f:'CHAR(160)'},{f:'CHAR(9)'},'-','.',"'",'+','(',')'])value=sub(value,token,'');
  for(let i=0;i<4;i++)value=sub(value,'//','/');
  value=`"|"&${sub(value,'/','|')}&"|"`;
  for(const [from,to] of [['|00856','|0'],['|856','|0'],['|0082','|0'],['|82','|0']])value=sub(value,from,to);
