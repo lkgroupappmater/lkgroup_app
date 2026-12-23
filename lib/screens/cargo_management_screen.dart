@@ -4,6 +4,7 @@ import '../core/cargo_entry_text.dart';
 import '../core/shipment_customer_prefill.dart';
 import '../widgets/delivery_note_highlight.dart';
 import '../core/measurement_input.dart';
+import '../widgets/cargo_measurement_progress.dart';
 import '../widgets/measurement_warning.dart';
 import '../core/receipt_delivery_cost.dart';
 import '../widgets/auto_refresh_state.dart';
@@ -1213,13 +1214,20 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
               ),
             if (_searched) ...[
               const SizedBox(height: 16),
-              Text(
-                '${_l('화물 정보')} (${_results.length}${_l('건')})',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              if (_isManager)
+                CargoMeasurementProgress(
+                  rows: _results,
+                  selectedIds: _selectedIds,
+                  language: widget.language,
+                )
+              else
+                Text(
+                  '${_l('화물 정보')} (${_results.length}${_l('건')})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
-              ),
               ..._managementGroupWidgets(),
             ],
             if (false && _selectedIds.isNotEmpty) ...[
@@ -2804,7 +2812,13 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _infoRow(_l('화물번호'), '${item['box_number'] ?? ''}'),
+                  _infoRow(
+                    _l('화물번호'),
+                    '${item['box_number'] ?? ''}',
+                    marker: _isManager
+                        ? CargoMeasurementProgress.marker(item, widget.language)
+                        : null,
+                  ),
                   _infoRow(_l('송장번호'), '${item['invoice_number'] ?? ''}'),
                   _infoRow(_l('화물개수'), '$quantity${_l('개')}'),
                   _infoRow(
@@ -3009,6 +3023,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   String _naturalNumber(dynamic value) {
     final text = '${value ?? ''}'.trim();
     final number = double.tryParse(text);
+    if (number != null && !number.isFinite) return '-';
     return number == null ? (text.isEmpty ? '-' : text) : number.round().toString();
   }
   String _dateOnly(dynamic value) {
@@ -3043,7 +3058,10 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
     return ShipmentPeriodLabels.voyage(value, widget.language);
   }
 
-  Widget _infoRow(String label, String value) => Padding(
+  Widget _infoRow(String label, String value, {Widget? marker}) {
+    final content = Text(value,
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600));
+    return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3055,13 +3073,18 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                       fontSize: 12, color: AppColors.textSecondary)),
             ),
             Expanded(
-              child: Text(value,
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w600)),
+              child: marker == null
+                  ? content
+                  : Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [content, marker],
+                    ),
             ),
           ],
         ),
       );
+  }
 }
 
 
