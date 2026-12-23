@@ -155,3 +155,10 @@ Android 패치는 현재 저장소의 검증/배포 워크플로를 따른다. �
 - `admin_customer_shipment_matches(p_target uuid,p_query text)`가 반환한 화물번호와 고객 ID, 명세서 번호 변경 전후를 확인한다. 적용 가능한 묶음만 `admin_link_customer_shipments(p_target uuid,p_ids bigint[],p_token text)`에 전달한다. 잠금, 승인 대기, 다른 고객과의 충돌 및 관련 비용이 있는 번호 변경은 제한한다. 조회 후 변경된 자료는 다시 확인한다.
 - 고객 원장과 공용 별칭, 다른 항차는 수정하지 않는다. 항차 전체 재계산 없이 선택한 화물의 연결과 필요한 명세서 번호만 갱신한다. 이전 발행 번호와 수동 지정 번호를 보호한다. 엑셀의 ‘ID 확인 필요’ 수식 결과는 수동 번호로 저장하지 않는다.
 - 공용 서버 변경은 웹 저장소의 `shipment_customer_link_audit` 및 `voyage_shipment_customer_links` 마이그레이션으로 한 번만 적용한다.
+
+## 회원별 고객 ID 연결 승인 (2026-12-23)
+
+- 회원 관리에서 총괄 관리자가 활성·승인 회원의 고객 ID를 검토한다. `admin_member_customer_candidates(p_member uuid,p_query text)`는 현재 회원 정보와 연결된 ID, 후보별 이름·전화 일치 여부, 화물 건수와 같은 ID를 사용하는 다른 회원 수를 반환한다. 검색어가 비어 있으면 추천 후보, 검색 시에는 ID·이름·전화번호 기준 조회다.
+- 회원 기본 연락처와 고객 원장의 여러 번호를 구분자로 분리한 뒤 국가번호를 정규화한다. 라오스 020 생략형은 8자리와 020을 포함한 동일 번호 사이에서만 추천 근거가 된다. 이름 또는 전화번호 하나만 일치하는 경우와 수동으로 찾은 ID는 반드시 관리자가 본인을 확인한다. 기존 단일 등록 정보 자동 연결 규칙은 유지한다.
+- 변경 전후 확인 뒤 `admin_link_member_customer(p_member uuid,p_customer uuid,p_token text)`를 호출한다. 승인된 연결만 회원의 고객 ID와 고객 ID 관리에 반영한다. 회원이나 후보 정보가 바뀌면 재조회하며, 현재 ID를 다시 확인해야 할 때는 `reconfirm`으로 구분한다. 다른 회원, 고객 원장·별칭, 등록된 화물·명세서 및 조회 권한은 변경하지 않는다.
+- 공용 DB는 웹 저장소의 `review_member_customer_links` 마이그레이션으로 한 번만 적용한다.

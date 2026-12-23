@@ -4,6 +4,7 @@ import '../widgets/company_verification.dart';
 import '../widgets/management_field_search.dart';
 import '../widgets/auto_refresh_state.dart';
 import 'customer_registry_screen.dart';
+import 'member_customer_link_screen.dart';
 import '../services/customer_identity_service.dart';
 import '../services/waybill_intake_service.dart';
 import '../core/app_language.dart';
@@ -42,6 +43,8 @@ class _MemberManagementScreenState extends State<MemberManagementScreen> with Au
   List<Map<String, dynamic>> _members = [];
   int _loadRequest = 0;
   bool _loading = false;
+  bool _linkOpen = false;
+  String? _linkOwner;
   Map<String,dynamic>? _registrySummary;
   Future<void> _loadRegistrySummary() async {
     if(!SupabaseConfig.isConfigured)return;
@@ -82,6 +85,10 @@ class _MemberManagementScreenState extends State<MemberManagementScreen> with Au
         try { await CustomerIdentityService.enrichMembers(loaded); } catch (_) { for (final m in loaded) { m['identity_status'] = 'error'; } }
         if (!mounted || request != _loadRequest || owner != Supabase.instance.client.auth.currentUser?.id) return;
         _members = loaded;
+        _linkOwner = owner != null && loaded.any((m) =>
+          m['id'] == owner && m['role'] == 'admin' && m['deleted_at'] == null &&
+          (m['deletion_status'] ?? 'active') == 'active' && (m['approval_status'] ?? 'approved') == 'approved')
+            ? owner : null;
       }
     } catch (e) {
       if (request == _loadRequest) _message('회원 목록 조회 실패: $e', error: true);
@@ -298,6 +305,8 @@ class _MemberManagementScreenState extends State<MemberManagementScreen> with Au
                   decoration: InputDecoration(
                     labelText: _l('전화번호'),
                     hintText: _l('예: 020-5889-2547'),
+                    helperText: MemberCustomerLinkScreen.phoneHelp(widget.language),
+                    helperMaxLines: 3,
                   ),
                 ),
                 TextField(
@@ -486,12 +495,49 @@ class _MemberManagementScreenState extends State<MemberManagementScreen> with Au
 
   String _identityLabel(Map<String, dynamic> member) => '${intakeText(widget.language, 'uniqueCustomerId')}: ${member['customer_code'] ?? intakeText(widget.language, member['identity_status'] == 'error' ? 'identityError' : 'identityUnmatched')}';
 
+  bool _canLink(Map<String, dynamic> member) =>
+      _linkOwner != null && _linkOwner == Supabase.instance.client.auth.currentUser?.id &&
+      member['deleted_at'] == null &&
+      (member['deletion_status'] ?? 'active') == 'active' &&
+      (member['approval_status'] ?? 'approved') == 'approved';
+
+  Future<void> _reviewMemberId(Map<String, dynamic> member) async {
+    if (_loading || _linkOpen || !_canLink(member)) return;
+    final client = Supabase.instance.client;
+    final owner = _linkOwner;
+    bool valid() => mounted && owner != null && owner == client.auth.currentUser?.id;
+    _linkOpen = true;
+    try {
+      final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) =>
+        MemberCustomerLinkScreen(
+          profileId: member['id'] as String,
+          language: widget.language,
+          request: (method, params) async {
+            if (!valid()) throw StateError('Session changed');
+            final data = await client.rpc(method, params: params);
+            if (!valid()) throw StateError('Session changed');
+            return Map<String, dynamic>.from(data as Map);
+          },
+        )));
+      if (changed != true || !valid()) return;
+      _message(MemberCustomerLinkScreen.saved(widget.language));
+      await _loadMembers();
+    } finally {
+      _linkOpen = false;
+    }
+  }
+
   Widget _memberCard(Map<String, dynamic> member) => Card(
         child: ListTile(
           title: Text('${member['name'] ?? ''} · ${_roleLabel(member['role'])}'),
-          subtitle: Text(
-            '${_identityLabel(member)}\n${member['email'] ?? ''}\n${member['phone'] ?? ''} ${member['company'] ?? ''}',
-          ),
+          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text('${_identityLabel(member)}\n${member['email'] ?? ''}\n${member['phone'] ?? ''} ${member['company'] ?? ''}'),
+            if (_canLink(member))
+              OutlinedButton(
+                onPressed: () => _reviewMemberId(member),
+                child: Text(MemberCustomerLinkScreen.title(widget.language)),
+              ),
+          ]),
           isThreeLine: true,
           trailing: Column(
             mainAxisSize: MainAxisSize.min,
