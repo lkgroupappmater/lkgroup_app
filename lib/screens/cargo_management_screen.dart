@@ -52,6 +52,11 @@ class CargoManagementScreen extends StatefulWidget {
   State<CargoManagementScreen> createState() => _CargoManagementScreenState();
 }
 
+typedef _CargoQuery = ({
+  String route, String year, String voyage, String boxNumber,
+  String invoice, String recipient, String phone,
+});
+
 class _CargoManagementScreenState extends State<CargoManagementScreen> with AutoRefreshState<CargoManagementScreen> {
   @override
   Set<String> get autoRefreshTopics => const {'shipments'};
@@ -62,22 +67,35 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
       _invoiceController.text, _nameController.text, _phoneController.text,
       _showBoxSearch, _showInvoiceSearch, _showNameSearch, _showPhoneSearch].join('\u0000');
   String? _lastSearchKey;
+  _CargoQuery? _submittedQuery;
+
+  _CargoQuery get _draftQuery => (
+    route: _route, year: _year, voyage: _voyage,
+    boxNumber: _showBoxSearch ? _boxNumberForRequest() : '',
+    invoice: _showInvoiceSearch ? _invoiceController.text.trim() : '',
+    recipient: _showNameSearch ? _nameController.text.trim() : '',
+    phone: _showPhoneSearch ? _phoneController.text.trim() : '',
+  );
+
+  Future<List<Map<String, dynamic>>> _request(_CargoQuery query) =>
+      ShipmentService.instance.searchRows(
+        route: query.route, year: query.year, voyage: query.voyage,
+        boxNumber: query.boxNumber, invoice: query.invoice,
+        recipient: query.recipient, phone: query.phone, currentUser: widget.user,
+      );
 
   @override
   Future<void> refreshAutomatically() async {
     // Never overwrite editors, select rows or open the "add cargo" dialog.
-    if (!_searched || _lastSearchKey != _queryKey) return;
+    final query = _submittedQuery;
+    if (!_searched || query == null || _lastSearchKey != _queryKey) return;
     final key = _queryKey;
-    final rows = await ShipmentService.instance.searchRows(
-      route: _route,
-      boxNumber: _showBoxSearch ? _boxNumberForRequest() : '',
-      invoice: _showInvoiceSearch ? _invoiceController.text.trim() : '',
-      recipient: _showNameSearch ? _nameController.text.trim() : '',
-      phone: _showPhoneSearch ? _phoneController.text.trim() : '',
-      year: _year, voyage: _voyage, currentUser: widget.user,
-    );
+    final rows = await _request(query);
     if (!canApplyAutoRefresh || key != _queryKey) return;
-    setState(() => _results = rows);
+    setState(() {
+      _results = rows;
+      _retainVisibleSelections();
+    });
   }
 
   final _receiptDiscountReads = <String, Future<ReceiptDiscountOverride?>>{};
@@ -111,7 +129,26 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   List<ShipmentBatchOption> _filterBatches = const [];
   final Set<String> _selectedIds = <String>{};
   bool _searched = false;
+  bool _pendingOnly = false;
   bool _busy = false;
+
+  // Never replace the original search with the subset displayed on screen.
+  List<Map<String, dynamic>> get _visibleRows => _pendingOnly
+      ? _results.where(CargoMeasurementProgress.isPending).toList(growable: false)
+      : _results;
+
+  void _retainVisibleSelections() {
+    _selectedIds.retainAll(_visibleRows.map((row) => '${row['id']}'));
+  }
+
+  void _togglePending() {
+    if (!_isManager || _busy) return;
+    setState(() {
+      _pendingOnly = !_pendingOnly;
+      _retainVisibleSelections();
+    });
+    _syncEditControllers();
+  }
 
   bool _showBoxSearch = true;
   bool _showInvoiceSearch = true;
@@ -191,10 +228,11 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
 
   Future<void> _loadSelected() async {
     final rows = await ShipmentService.instance.getRowsByIds(widget.initialSelectedIds);
-    if (!mounted) return;
+    if (!mounted || _submittedQuery != null) return;
     setState(() {
       _results = rows;
       _searched = true;
+      _retainVisibleSelections();
     });
     _syncEditControllers();
   }
@@ -204,34 +242,36 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   void _submitSearch() {
     if (_busy) return;
     FocusScope.of(context).unfocus();
-    _search();
+    _search(submit: true);
   }
 
-  Future<void> _search() async {
+  Future<void> _search({bool submit = false}) async {
+    // Post-edit refreshes use the original IDs or submitted query, never an
+    // unsubmitted field value or a wider default scope.
+    if (!submit && _submittedQuery == null && widget.initialSelectedIds.isNotEmpty) {
+      await _loadSelected();
+      return;
+    }
+    final query = submit ? _draftQuery : (_submittedQuery ?? _draftQuery);
     final key = _queryKey;
     setState(() => _busy = true);
     try {
-      final rows = await ShipmentService.instance.searchRows(
-        route: _route,
-        boxNumber: _showBoxSearch ? _boxNumberForRequest() : '',
-        invoice: _showInvoiceSearch ? _invoiceController.text.trim() : '',
-        recipient: _showNameSearch ? _nameController.text.trim() : '',
-        phone: _showPhoneSearch ? _phoneController.text.trim() : '',
-        year: _year,
-        voyage: _voyage,
-        currentUser: widget.user,
-      );
-      if (!mounted || key != _queryKey) return;
+      final rows = await _request(query);
+      if (!mounted || (submit && key != _queryKey)) return;
       setState(() {
         _clearReceiptReads();
         _results = rows;
         _searched = true;
-        _lastSearchKey = key;
+        if (submit || _submittedQuery == null) {
+          _pendingOnly = false;
+          _submittedQuery = query;
+          _lastSearchKey = key;
+        }
         _selectedIds.clear();
       });
       _syncEditControllers();
 
-      if (_isManager && rows.isEmpty) {
+      if (submit && _isManager && rows.isEmpty) {
         final add = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
@@ -699,6 +739,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
       _results = _results
           .map((row) => replacements['${row['id']}'] ?? row)
           .toList(growable: false);
+      _retainVisibleSelections();
     });
     _syncEditControllers();
   }
@@ -898,7 +939,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   }
 
   Widget _cargoFixedBottomBar() {
-    final enabled = _results.isNotEmpty;
+    final enabled = _visibleRows.isNotEmpty;
     return Material(
       elevation: 14,
       borderRadius: BorderRadius.circular(22),
@@ -1219,6 +1260,8 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                   rows: _results,
                   selectedIds: _selectedIds,
                   language: widget.language,
+                  pendingOnly: _pendingOnly,
+                  onToggle: _busy ? null : _togglePending,
                 )
               else
                 Text(
@@ -1306,7 +1349,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                   label: Text(_l('체크 명세서 PDF')),
                 ),
             ],
-            if (_isManager) ...[
+            if (_isManager && !_pendingOnly) ...[
               const SizedBox(height: 24),
               Text(
                 _l('화물 삭제 대기'),
@@ -1490,12 +1533,13 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
       '${r['route'] ?? ''}|${r['shipment_year'] ?? ''}|${r['voyage'] ?? ''}';
 
   bool get _allSearchResultsSelected {
-    if (_results.isEmpty) return false;
-    return _selectedIds.containsAll(_results.map((r) => '${r['id']}'));
+    final visible = _visibleRows;
+    return visible.isNotEmpty &&
+        _selectedIds.containsAll(visible.map((r) => '${r['id']}'));
   }
 
   void _toggleAllSearchResults() {
-    final ids = _results.map((r) => '${r['id']}').toSet();
+    final ids = _visibleRows.map((r) => '${r['id']}').toSet();
     setState(() {
       if (ids.isNotEmpty && _selectedIds.containsAll(ids)) {
         _selectedIds.removeAll(ids);
@@ -1550,9 +1594,9 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
       ),
     );
   }
-  List<MapEntry<String, List<Map<String, dynamic>>>> _managementGroups() {
+  List<MapEntry<String, List<Map<String, dynamic>>>> _managementGroups({bool visibleOnly = false}) {
     final map = <String, List<Map<String, dynamic>>>{};
-    for (final row in _results) {
+    for (final row in visibleOnly ? _visibleRows : _results) {
       map.putIfAbsent(_managementGroupKey(row), () => <Map<String, dynamic>>[]).add(row);
     }
     return map.entries.toList();
@@ -1858,126 +1902,28 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   Future<void> _editCargoMeasurements(
     Map<String, dynamic> item,
   ) async {
-    final weight = TextEditingController(
-      text: '${item['weight_kg'] ?? ''}',
-    );
-    final length = TextEditingController(
-      text: '${item['length_cm'] ?? ''}',
-    );
-    final width = TextEditingController(
-      text: '${item['width_cm'] ?? ''}',
-    );
-    final height = TextEditingController(
-      text: '${item['height_cm'] ?? ''}',
-    );
-
-    final save = await showDialog<bool>(
+    if (!_isManager || _busy || (!_isAdmin && item['data_locked'] == true)) return;
+    final saved = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          '${item['box_number'] ?? ''} · ${_l('중량 / 크기 편집')}',
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              MeasurementWarning(weight:weight,length:length,width:width,height:height,language:widget.language),
-              TextField(
-                controller: weight,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: _l('중량 (kg)'),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: length,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: _l('가로 (cm)'),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: width,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: _l('세로 (cm)'),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: height,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: _l('높이 (cm)'),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(_l('취소')),
-          ),
-          FilledButton(
-            onPressed: () {if(!MeasurementInput.validEdit({'weight_kg':weight.text,'length_cm':length.text,'width_cm':width.text,'height_cm':height.text},item)){_message(MeasurementInput.message(widget.language));return;}Navigator.pop(dialogContext,true);},
-            child: Text(_l('저장')),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (_) => CargoMeasurementEditor(
+        item: item,
+        language: widget.language,
+        label: _l,
+        save: ShipmentService.instance.saveCargoMeasurements,
       ),
     );
-
-    if (save == true) {
-      num? n(String value) =>
-          value.trim().isEmpty ? null : num.tryParse(value.trim());
-
-      final changes = <String, dynamic>{
-        'weight_kg': n(weight.text),
-        'length_cm': n(length.text),
-        'width_cm': n(width.text),
-        'height_cm': n(height.text),
-      };
-
-      setState(() => _busy = true);
-      try {
-        await ShipmentService.instance.updateRow(
-          '${item['id']}',
-          changes,
-        );
-        if (mounted) {
-          _message(_l('중량 / 크기 정보를 저장했습니다.'));
-          await _search();
-        }
-      } catch (error) {
-        _message('${_l('중량 / 크기 편집 실패')}: $error');
-      } finally {
-        if (mounted) setState(() => _busy = false);
-      }
-    }
-
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    weight.dispose();
-    length.dispose();
-    width.dispose();
-    height.dispose();
+    if (!mounted || saved == null) return;
+    setState(() {
+      // Preserve order, customer search metadata and every other box.
+      _results = [
+        for (final row in _results)
+          if ('${row['id']}' == '${item['id']}') {...row, ...saved} else row,
+      ];
+      _retainVisibleSelections();
+    });
+    _syncEditControllers();
+    _message(_l('중량 / 크기 정보를 저장했습니다.'));
   }
 
   Future<void> _showGroupStatement(List<Map<String, dynamic>> rows) async {
@@ -2486,7 +2432,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   }
 
   List<Widget> _managementGroupWidgets() {
-    return _managementGroups().map((entry) {
+    return _managementGroups(visibleOnly: true).map((entry) {
       final rows = entry.value;
       final first = rows.first;
       final ids = rows.map((r) => '${r['id']}').toSet();
@@ -2687,7 +2633,8 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                     ],
                   ),
                 ),
-                if ((_isAdmin || _isStaff) && receipt.isNotEmpty)
+                // Receipt-wide actions must never operate on a partial group.
+                if (!_pendingOnly && (_isAdmin || _isStaff) && receipt.isNotEmpty)
                   IconButton(
                     tooltip: _l('고객 단위 편집'),
                     visualDensity: VisualDensity.compact,
@@ -2696,7 +2643,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                         : () => _editReceiptGroupCustomer(rows),
                     icon: const Icon(Icons.edit_note_outlined, size: 20),
                   ),
-                if ((_isAdmin || _isStaff) && receipt.isNotEmpty)
+                if (!_pendingOnly && (_isAdmin || _isStaff) && receipt.isNotEmpty)
                   FutureBuilder<ReceiptDiscountOverride?>(
                     future: _receiptDiscountReads.putIfAbsent(_receiptReadKey(first, receipt), () => ReceiptDiscountService.instance.get(
                       routeKey: RouteCatalog.formRouteKeyFor(
@@ -2735,7 +2682,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                       );
                     },
                   ),
-                if ((_isAdmin || _isStaff) && receipt.isNotEmpty)
+                if (!_pendingOnly && (_isAdmin || _isStaff) && receipt.isNotEmpty)
                   FutureBuilder<List<ExtraCostItem>>(
                     future: _receiptExtraReads.putIfAbsent(_receiptReadKey(first, receipt), () => ReceiptExtraCostService.instance.list(
                       route: '${first['route'] ?? ''}'.trim(),
@@ -2840,7 +2787,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                     IconButton(
                       tooltip: _l('편집'),
                       visualDensity: VisualDensity.compact,
-                      onPressed: _busy
+                      onPressed: _busy || (!_isAdmin && item['data_locked'] == true)
                           ? null
                           : () => _editCargoMeasurements(item),
                       icon: const Icon(Icons.edit_outlined, size: 19),

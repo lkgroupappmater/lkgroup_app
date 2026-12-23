@@ -56,6 +56,104 @@ void main(){
    expect(find.text('ຄົບແລ້ວ'), findsOneWidget);
    expect(tester.takeException(), isNull);
  });
+ testWidgets('pending toggle keeps the original search and returns after the last completion', (tester) async {
+   final rows = <Map<String, dynamic>>[
+     measured, {...measured, 'id': 43, 'quantity': 2, 'height_cm': 0},
+     {'id': 44, 'quantity': 0},
+   ];
+   var pendingOnly = false;
+   final selected = {'42', '43'};
+   final pending = CargoMeasurementProgress.isPending;
+   expect(rows.where(pending).single['id'], 43);
+   await tester.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
+     builder: (context, refresh) {
+       final visible = pendingOnly ? rows.where(pending) : rows;
+       return Column(children: [
+         CargoMeasurementProgress(
+           rows: rows, selectedIds: selected, language: AppLanguage.korean,
+           pendingOnly: pendingOnly,
+           onToggle: () => refresh(() {
+             pendingOnly = !pendingOnly;
+             if (pendingOnly) selected.retainAll(rows.where(pending).map((r) => '${r['id']}'));
+           }),
+         ),
+         for (final row in visible)
+           TextButton(
+             child: Text('box ${row['id']}'),
+             onPressed: () => refresh(() {
+               row['height_cm'] = 10;
+               selected.remove('${row['id']}');
+             }),
+           ),
+       ]);
+     },
+   ))));
+   await tester.tap(find.text('미완료 2'));
+   await tester.pumpAndSettle();
+   expect(find.text('선택 2'), findsOneWidget);
+   expect(find.text('검색 5박스'), findsOneWidget);
+   expect(find.text('입력 완료 3'), findsOneWidget);
+   expect(find.text('box 42'), findsNothing);
+   expect(find.text('box 44'), findsNothing);
+   await tester.tap(find.text('미완료 2 · 전체 보기'));
+   await tester.pumpAndSettle();
+   expect(find.text('box 42'), findsOneWidget);
+   await tester.tap(find.text('미완료 2'));
+   await tester.pumpAndSettle();
+   await tester.tap(find.text('box 43'));
+   await tester.pumpAndSettle();
+   expect(find.text('box 43'), findsNothing);
+   expect(find.text('모두 완료'), findsOneWidget);
+   expect(find.text('입력 완료 5'), findsOneWidget);
+   await tester.tap(find.text('미완료 0 · 전체 보기'));
+   await tester.pumpAndSettle();
+   expect(find.text('box 42'), findsOneWidget);
+   expect(find.text('box 43'), findsOneWidget);
+   expect(find.text('box 44'), findsOneWidget);
+   expect(tester.takeException(), isNull);
+ });
+ testWidgets('editor retains input on a conflict and returns only confirmed changes', (tester) async {
+   final source = {...measured, 'height_cm':null, 'box_number':'S001'};
+   var calls = 0;
+   Map<String, dynamic>? result;
+   await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
+     TextButton(
+       child: const Text('edit'),
+       onPressed: () async {
+         result = await showDialog<Map<String, dynamic>>(
+           context: context,
+           builder: (_) => CargoMeasurementEditor(
+             item: source, language: AppLanguage.korean, label: (s) => s,
+             save: (row, changes) async {
+               calls++;
+               if (calls == 1) throw StateError('MEASUREMENT_CONFLICT');
+               return {'id': row['id'], ...changes};
+             },
+           ),
+         );
+       },
+     ),
+   ))));
+   await tester.tap(find.text('edit'));
+   await tester.pumpAndSettle();
+   final height = find.byType(TextField).last;
+   await tester.enterText(height, '18.5');
+   await tester.pumpAndSettle();
+   await tester.tap(find.text('저장'));
+   await tester.pumpAndSettle();
+   expect(result, isNull);
+   expect(source['height_cm'], isNull);
+   expect(find.textContaining('화물 정보가 변경되어'), findsOneWidget);
+   expect(tester.widget<TextField>(height).controller!.text, '18.5');
+   await tester.tap(find.text('저장'));
+   await tester.pumpAndSettle();
+   expect(calls, 2);
+   expect(result?['id'], 42);
+   expect(result?['height_cm'], 18.5);
+   expect(result?['weight_kg'], 0.5);
+   expect(CargoMeasurementProgress.isPending(result!), isFalse);
+   expect(tester.takeException(), isNull);
+ });
  test('unrelated edits preserve legacy incomplete measurements',(){
    final original={'weight_kg':5,'length_cm':null,'width_cm':null,'height_cm':null};
    expect(MeasurementInput.validEdit({'weight_kg':'5.0','length_cm':'','width_cm':'','height_cm':''},original),true);

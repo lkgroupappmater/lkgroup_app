@@ -299,6 +299,45 @@ class ShipmentService {
     }
   }
 
+  /// Save only the four values displayed in the single-box editor. Match the
+  /// original measurements atomically so a concurrent entry cannot be lost.
+  Future<Map<String, dynamic>> saveCargoMeasurements(
+    Map<String, dynamic> original,
+    Map<String, dynamic> changes,
+  ) async {
+    final id = int.tryParse('${original['id']}');
+    if (!SupabaseConfig.isConfigured || id == null || id <= 0 ||
+        !MeasurementInput.fields.every(changes.containsKey)) {
+      throw StateError('MEASUREMENT_CONFLICT');
+    }
+    final patch = <String, dynamic>{
+      for (final field in MeasurementInput.fields) field: changes[field],
+    };
+    MeasurementInput.validate(patch);
+    var request = SupabaseService.client
+        .from('shipments')
+        .update({...patch, 'updated_at': DateTime.now().toUtc().toIso8601String()})
+        .eq('id', id)
+        .isFilter('deleted_at', null)
+        .isFilter('deletion_requested_at', null)
+        .isFilter('excel_removed_at', null);
+    for (final field in [
+      'route', 'shipment_year', 'voyage', 'box_number', ...MeasurementInput.fields,
+    ]) {
+      final Object? old = original[field];
+      request = old == null
+          ? request.isFilter(field, null)
+          : request.eq(field, old);
+    }
+    final saved = await request
+        .select('id,weight_kg,length_cm,width_cm,height_cm,updated_at')
+        .maybeSingle();
+    if (saved == null || '${saved['id']}' != '$id') {
+      throw StateError('MEASUREMENT_CONFLICT');
+    }
+    return saved;
+  }
+
   Future<void> updateRow(String id, Map<String, dynamic> changes) async {
     if (!SupabaseConfig.isConfigured || changes.isEmpty) return;
     if(MeasurementInput.fields.any(changes.containsKey)){
