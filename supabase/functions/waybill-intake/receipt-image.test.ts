@@ -1,6 +1,7 @@
 import { decodeReceiptImage } from './receipt-image.ts';
 import png from 'npm:pngjs@7.0.0';
 import jpeg from 'npm:jpeg-js@0.4.4';
+import { encode as encodeWebp } from 'npm:@stacksjs/ts-webp@0.1.7';
 
 // Independently generated Code 128 symbol widths for synthetic identifiers.
 const fixtures = [
@@ -24,7 +25,7 @@ Deno.test('read checksum-valid digital and thermal symbols with an obscured stri
     for(let y=48;y<55;y++)for(let x=30;x<width-30;x++){
       const j=(width*y+x)*4;image.data[j]=230;image.data[j+1]=image.data[j+2]=30;
     }
-    for (const bytes of [png.PNG.sync.write(image),jpeg.encode(image,80).data]) {
+    for (const bytes of [png.PNG.sync.write(image),jpeg.encode(image,80).data,encodeWebp(image)]) {
       const found=decodeReceiptImage(bytes);
       if(found.length!==1 || found[0]!==number)throw Error('Barcode decoding failed');
     }

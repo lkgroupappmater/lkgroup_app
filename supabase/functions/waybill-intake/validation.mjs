@@ -42,9 +42,9 @@ function captionNumber(carrier, text) {
 function printedCarriers(text) {
   const brand = text.toUpperCase();
   return [
-    ['ANS', /\bANOUSITH\b|\bAN[ZS]\b|ອານຸສິດ/],
+    ['ANS', /\bANOU\s*SITH(?:\s*EXPRESS)?\b|\bAN[ZS]\b|ອານຸສິດ/],
     ['LAOPOST', /\bLAO\s*POST\b|\bPOST[\s-]*X\b|ໄປສະນີ\s*ລາວ/],
-    ['HAL', /\bHOUNG\s*ALOUN\b|\bHAL\b|ຮຸ່ງອາລຸນ/],
+    ['HAL', /\bHOUNG\s*ALOUN\b|\bHAL(?:\s*EXPRESS)?\b|ຮຸ່ງອາລຸນ/],
     ['MIXAY', /\bMIXAY\b/],
     ['JT', /\bJ\s*&\s*T\b|\bJ\s*AND\s*T\b/],
   ].filter(([, pattern]) => pattern.test(brand)).map(([code]) => code);
@@ -71,12 +71,20 @@ function postalConflict(draft) {
   draft.note = 'More than one postal tracking number is visible or the barcode and caption disagree. Check the number below the barcode.';
 }
 
+// Only use these two narrow formats with a checksum-verified barcode. An
+// arbitrary 13-digit identifier or a model's carrier guess is not evidence.
+function barcodeCarrier(value) {
+  if (/^VTE\d{11}$/.test(value)) return 'HAL';
+  if (/^826\d{10}$/.test(value)) return 'ANS';
+  return '';
+}
+
 function applyDecodedNumbers(drafts, decoded) {
   // Associate a physical barcode only with an exact transcription in a group
   // photo. For an incomplete single label, require one compatible payload.
   if (!drafts.length) {
     for (const value of decoded.filter(n => /^(?:\d{13}|VTE\d{11})$/.test(n) || isLaoPostTracking(n))) {
-      drafts.push({carrier:isLaoPostTracking(value) ? 'LAOPOST' : '', tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
+      drafts.push({carrier:isLaoPostTracking(value) ? 'LAOPOST' : barcodeCarrier(value), tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
         note:'Barcode read. Check the courier and recipient on the original receipt before saving.'});
     }
     return;
@@ -84,6 +92,31 @@ function applyDecodedNumbers(drafts, decoded) {
   const postal = decoded.filter(isLaoPostTracking);
   for (const d of drafts) {
     if (d.barcode_conflict) continue;
+    if (!d.carrier && !printedCarriers(d.carrier_text || '').length && !/\bEMS\b/i.test(d.carrier_text || '') &&
+        !laoPostCaptionNumbers(d.tracking_text || '').length) {
+      // Preserve the recipient association on a group photo. A lone barcode
+      // may fill an empty draft only when it is the sole label in the photo.
+      const exact = decoded.filter(n => {
+        const code = barcodeCarrier(n);
+        return code && (d.tracking_number === n || captionNumber(code, d.tracking_text || '') === n);
+      });
+      const value = exact.length === 1 ? exact[0] :
+        drafts.length === 1 && decoded.length === 1 ? decoded[0] : '';
+      const code = barcodeCarrier(value);
+      if (code) {
+        const other = code === 'ANS' ? 'HAL' : 'ANS';
+        const caption = captionNumber(code, d.tracking_text || '');
+        if ((caption && caption !== value) || captionNumber(other, d.tracking_text || '') ||
+            (d.tracking_number && d.tracking_number !== value)) {
+          d.tracking_number = '';
+          d.barcode_conflict = true;
+          d.note = 'Barcode and printed caption disagree. Check the original photo.';
+          continue;
+        }
+        d.carrier = code;
+        d.note = d.note.replace(/^Carrier logo\/name is unclear\. Select the carrier after checking the photo\.\s*/, '');
+      }
+    }
     if (postal.length && canReadLaoPost(d)) {
       const [printed] = laoPostCaptionNumbers(d.tracking_text || '');
       const matched = postal.find(n => n === printed);

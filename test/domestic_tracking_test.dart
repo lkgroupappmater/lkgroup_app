@@ -251,8 +251,12 @@ void main() {
     expect(find.text('EARLIEST SCAN'),findsOneWidget);expect(tester.getTopLeft(find.text('EARLIEST SCAN')).dy,lessThan(tester.getTopLeft(find.text('LATEST SCAN')).dy));
     await tester.tap(find.byKey(const ValueKey('domestic-history-timeline')));await tester.pumpAndSettle();expect(find.text('EARLIEST SCAN'),findsNothing);expect(tester.takeException(),isNull);
   });
-  test('carrier detection is conservative and leaves numeric ANS candidates for confirmation', () {
+  test('carrier suggestions distinguish ANS from other numeric waybills', () {
     expect(DomesticTrackingService.detectCarrier('vte12345678901'), 'HAL');
+    expect(DomesticTrackingService.detectCarrier('826 00000 12345'), 'ANS');
+    expect(DomesticTrackingService.detectCarrier('826000001234'), isNull);
+    expect(DomesticTrackingService.detectCarrier('82600000123456'), isNull);
+    expect(DomesticTrackingService.detectCarrier('9000012345678'), isNull);
     expect(DomesticTrackingService.detectCarrier('JTLA123456789012'), 'JT');
     expect(DomesticTrackingService.detectCarrier('VT123-12345-12345'), 'MIXAY');
     expect(DomesticTrackingService.detectCarrier('VT1231234512345'), 'MIXAY');

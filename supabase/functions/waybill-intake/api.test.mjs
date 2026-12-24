@@ -228,3 +228,20 @@ test('Lao Post barcode scan and cached review populate the existing parcel regis
  assert.equal(writes.length,1);
  assert.deepEqual([writes[0].args.p_values[0].carrier,writes[0].args.p_values[0].tracking_number],['LAOPOST',code]);
 });
+
+test('barcode-only HAL and ANS scans save the proposed carrier in the draft, never in a parcel before review',async()=>{
+  for(const [code,carrier] of [['VTE11122233344','HAL'],['8260000012345','ANS']]){
+    const api=setup({data:ready,barcodeNumbers:[code],ocrFailure:true});
+    for(let pass=0;pass<2;pass++){
+      const response=await api.call({action:'scan',batch_id:'batch',file_id:'file'});
+      assert.equal(response.status,200);
+      const [draft]=response.body.waybills;
+      assert.equal(draft.carrier,carrier);
+      assert.equal(draft.tracking_number,code);
+      assert.equal(api.data.waybill_intake_files[0].extracted[0].carrier,carrier);
+    }
+    assert.equal(api.ocrCalls,1);
+    assert.equal(api.rpcCalls.length,0);
+    assert.equal(api.data.domestic_parcels.length,0);
+  }
+});
