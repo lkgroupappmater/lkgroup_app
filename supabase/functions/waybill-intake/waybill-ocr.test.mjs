@@ -42,7 +42,7 @@ async function trial(responses, overrides = {}) {
 test('independent default and one allowed failover on a removed model', async () => {
   const items = [{ carrier: 'JT', tracking_number: 'JTLA123456789012' }];
   const { sent, value, logged } = await trial([failed(404, 'model_not_found'), done(items)]);
-  assert.deepEqual(sent.map((s) => s.model), ['gpt-5.4-mini', 'gpt-5.4-nano']);
+  assert.deepEqual(sent.map((s) => s.model), ['gpt-5.4-mini', 'gpt-6-luna']);
   assert.deepEqual(logged, [['waybill_ocr', { stage: 'primary', status: 404, reason: 'OCR_MODEL' }]]);
   assert.deepEqual(value.rows.waybills, items);
   for (const request of sent) {
@@ -71,8 +71,8 @@ test('do not retry billing, credentials, malformed input or request rate failure
 test('valid empty label results, transient errors and paper fallback are bounded', async () => {
   assert.equal((await trial([done()])).sent.length, 1);
   assert.equal((await trial([failed(503, 'busy')], { hasBarcode: true })).sent.length, 1);
-  const response = await trial([new Error('upstream-private'), done()], { preferred: 'gpt-5.4-nano' });
-  assert.deepEqual(response.sent.map((x) => x.model), ['gpt-5.4-nano', 'gpt-5.4-mini']);
+  const response = await trial([new Error('upstream-private'), done()], { preferred: 'gpt-6-luna' });
+  assert.deepEqual(response.sent.map((x) => x.model), ['gpt-6-luna', 'gpt-5.4-mini']);
   const both = await trial([failed(404, 'model_not_found'), failed(404, 'model_not_found')]);
   assert.equal(both.value.error, 'OCR_MODEL');
   assert.equal(both.sent.length, 2);

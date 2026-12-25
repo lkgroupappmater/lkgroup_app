@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 // This service has its own tested vision models. Changes to the general
 // assistant's model must not disable waybill intake for all carriers.
 const PRIMARY = 'gpt-5.4-mini';
-const BACKUP = 'gpt-5.4-nano';
+const BACKUP = 'gpt-6-luna';
 const billing = new Set([
   'insufficient_quota',
   'billing_hard_limit_reached',
