@@ -127,6 +127,11 @@ const domesticWords = <String, List<String>>{
   "kind": ["배송 구분", "Delivery type", "ປະເພດຈັດສົ່ງ"],
   "service": ["운송 구분", "Service", "ປະເພດບໍລິການ"],
   "photo": ["등록된 송장 사진", "Waybill photo", "ຮູບໃບສົ່ງ"],
+  "galleryOnly": [
+    "번호별로 구분되지 않은 사진은 아래 ‘등록된 송장 사진’에서 확인하세요.",
+    "Photos without an individual tracking number are in the gallery below.",
+    "ຮູບທີ່ບໍ່ໄດ້ແຍກຕາມເລກໃບສົ່ງ ເບິ່ງໄດ້ຢູ່ຄັງຮູບດ້ານລຸ່ມ.",
+  ],
   "photoInput": ["송장 사진 여러 장 선택 · 최대 50장, 장당 5MB, 합계 250MB", "Select waybill photos · up to 50, 5MB each, 250MB total", "ເລືອກຫຼາຍຮູບ · ສູງສຸດ 50 ຮູບ, ຮູບລະ 5MB, ລວມ 250MB"],
   "noPhoto": [
     "등록된 송장 사진이 없습니다.",

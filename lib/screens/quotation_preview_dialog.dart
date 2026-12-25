@@ -413,7 +413,8 @@ class DigitalQuotationPainter extends CustomPainter {
   static const totalColor = DocumentFormStyle.total;
 
   DocumentTextContent get _docText {
-    final original = DocumentTextCatalog.quotation(routeLabel, issuedAt, language: language);
+    final original = DocumentTextCatalog.quotation(routeLabel, issuedAt,
+        language: language, volumetricFactor: result.volumetricFactor);
     final footer = result.footerLines;
     if (footer == null) return original;
     return DocumentTextContent(remark: original.remark, language: language,

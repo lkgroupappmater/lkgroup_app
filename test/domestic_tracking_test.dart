@@ -210,6 +210,115 @@ void main() {
     expect(find.text('02012345678'),findsOneWidget);expect(find.textContaining('연결할 명세서 확인 완료'),findsOneWidget);
     expect(calls,['statement_lookup']);expect(tester.takeException(),isNull);
   });
+  Map<String, dynamic> photoRow(String id, List<String> urls) => {
+    'id': id, 'group_key': 'same', 'statement': statement, 'carrier_name': 'HAL',
+    'tracking_number': 'TRACK-$id', 'delivery_kind': id == 'a' ? 'province' : 'city',
+    'service_kind': 'domestic', 'status': 'in_transit', 'events': [],
+    'origin': '', 'destination': '', 'photo_urls': urls,
+    'receiver_name': 'Sample', 'receiver_phone': '02012345678', 'recipient_masked': false,
+  };
+  Future<void> photoResults(WidgetTester tester, List<Map<String, dynamic>> rows,
+      {bool manage = false}) async {
+    tester.view.physicalSize = const Size(1000, 3600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: DomesticTrackingScreen(
+      language: AppLanguage.korean, manage: manage,
+      user: AppUser(id: 'test', role: manage ? UserRole.admin : UserRole.member),
+      loadFilterBatches: () async => [],
+      callApi: (action, body) async => {'parcels': rows},
+    )));
+    await tester.pumpAndSettle();
+    if (!manage) {
+      await tester.enterText(find.byType(TextField).first, 'LKS 03');
+      await tester.tap(find.text(domesticText(AppLanguage.korean, 'search')));
+      await tester.pumpAndSettle();
+    }
+  }
+  List<String> photoUrls(WidgetTester tester) => tester.widgetList<Image>(find.byType(Image))
+      .map((widget) => (widget.image as NetworkImage).url).toList();
+  const front = 'https://photo.test/a.jpg', back = 'https://photo.test/b.jpg';
+  const box = 'https://photo.test/box.jpg', shared = 'https://photo.test/shared.jpg';
+  testWidgets('tapping the number shows only its primary photo and keeps management in one bottom gallery', (tester) async {
+    await photoResults(tester, [
+      {...photoRow('a', [front, shared]), 'can_manage': true,
+        'managed_photos': [{'url': front, 'path': 'a.jpg'}, {'url': shared, 'path': 'shared.jpg'}]},
+      {...photoRow('b', [back, shared]), 'can_manage': false},
+      {...photoRow('cargo', [box]), 'is_reference_photo': true, 'can_manage': true,
+        'managed_photos': [{'url': box, 'path': 'box.jpg'}]},
+    ], manage: true);
+    final number = find.byKey(const ValueKey('domestic-number-a'));
+    final gallery = find.text(domesticText(AppLanguage.korean, 'photo'));
+    expect(gallery, findsOneWidget);
+    expect(tester.getTopLeft(gallery).dy, greaterThan(tester.getTopLeft(find.byKey(const ValueKey('domestic-number-b'))).dy));
+    expect(photoUrls(tester), isEmpty);
+    await tester.tap(number);
+    await tester.pumpAndSettle();
+    expect(photoUrls(tester), [front]);
+    expect(find.byKey(const ValueKey('domestic-photo-delete-a.jpg')), findsNothing);
+    await tester.tap(find.byIcon(Icons.expand_less));
+    await tester.pumpAndSettle();
+    await tester.tap(gallery);
+    await tester.pumpAndSettle();
+    expect(photoUrls(tester), unorderedEquals([front, shared, back, box]));
+    expect(find.byKey(const ValueKey('domestic-photo-delete-a.jpg')), findsOneWidget);
+    expect(find.byKey(const ValueKey('domestic-photo-delete-shared.jpg')), findsNothing);
+    expect(find.byKey(const ValueKey('domestic-edit-cargo')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('customer opens just one waybill and expands all cargo and waybills separately', (tester) async {
+    await photoResults(tester, [
+      photoRow('a', [front, box]),
+      {...photoRow('b', [back]), 'waybill_photo_urls': [front, back, back]},
+      {...photoRow('cargo', [shared]), 'receiver_name': '', 'receiver_phone': '', 'is_reference_photo': true},
+    ]);
+    final gallery = find.text(domesticText(AppLanguage.korean, 'photo'));
+    expect(gallery, findsOneWidget);
+    for (final id in ['a', 'b']) {
+      final summary = find.byKey(ValueKey('domestic-summary-$id'));
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(photoUrls(tester), [id == 'a' ? front : back]);
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(gallery);
+    await tester.pumpAndSettle();
+    expect(photoUrls(tester), unorderedEquals([front, back, box, shared]));
+    expect(find.text(domesticText(AppLanguage.korean, 'deletePhoto')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('a standalone legacy number still opens its single signed image', (tester) async {
+    final row = photoRow('legacy', [])
+      ..remove('statement')
+      ..remove('group_key')
+      ..remove('photo_urls')
+      ..['photo_url'] = front;
+    await photoResults(tester, [row]);
+    await tester.tap(find.byKey(const ValueKey('domestic-summary-legacy')));
+    await tester.pumpAndSettle();
+    expect(photoUrls(tester), [front]);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('shared, explicitly unassigned and partially restricted images never become a fallback waybill', (tester) async {
+    await photoResults(tester, [
+      photoRow('a', [shared]), photoRow('b', [shared]),
+      {...photoRow('c', [front]), 'waybill_photo_urls': []},
+      {...photoRow('d', [box]), 'photo_restricted': true},
+    ]);
+    for (final id in ['a', 'b', 'c', 'd']) {
+      await tester.tap(find.byKey(ValueKey('domestic-summary-$id')));
+      await tester.pumpAndSettle();
+    }
+    expect(photoUrls(tester), isEmpty);
+    expect(find.text(domesticText(AppLanguage.korean, 'galleryOnly')), findsNWidgets(3));
+    expect(find.text(domesticText(AppLanguage.korean, 'restricted')), findsOneWidget);
+    await tester.tap(find.text(domesticText(AppLanguage.korean, 'photo')));
+    await tester.pumpAndSettle();
+    expect(photoUrls(tester), unorderedEquals([front, shared, box]));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('registered reference-only rows expose editing and confirmed deletion', (tester) async {
     tester.view.physicalSize = const Size(1000, 2600); tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize); addTearDown(tester.view.resetDevicePixelRatio);

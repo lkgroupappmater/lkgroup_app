@@ -52,6 +52,7 @@ class QuoteFreightResult {
     required this.lines,
     required this.totalUsd,
     required this.sourceFile,
+    this.volumetricFactor = 0.00022,
     this.footerLines,
   });
 
@@ -59,6 +60,7 @@ class QuoteFreightResult {
   final List<QuoteBoxFreightResult> lines;
   final double totalUsd;
   final String sourceFile;
+  final double volumetricFactor;
   final List<String>? footerLines;
 }
 
@@ -140,6 +142,7 @@ class QuoteFreightCalculator {
         (sum, line) => sum + line.amountUsd,
       ),
       sourceFile: policy.sourceNote,
+      volumetricFactor: policy.volumetricFactor,
       footerLines: footer is List ? footer.map((line) => '$line').toList(growable: false) : null,
     );
   }

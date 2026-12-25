@@ -13,7 +13,7 @@ const cargo=(n,extra={})=>({id:n,...ref,invoice_number:'SUPPLIER-1',box_number:`
 const parcel=(n,extra={})=>({id:id(n),carrier:'ANS',tracking_number:`TEST0000${n}`,link_scope:'cargo',shipment_id:1,delivery_kind:'province',service_kind:'domestic',events:[],photo_path:'photo.jpg',status:'registered',created_by:'user',updated_at:'2026-09-17T00:00:00Z',created_at:`2026-09-17T00:00:${String(n%60).padStart(2,'0')}Z`,checked_at:new Date(Date.now()+600000).toISOString(),...extra});
 const direct=(n,extra={})=>parcel(n,{shipment_id:null,link_scope:'statement',link_route:ref.route,link_year:2026,link_voyage:'08',link_receipt_number:'LKS 03',...extra});
 function setup({role='member',contactGroups=[],onContactLookup=()=>{},companyApproved=[],active=true,authenticated=true,rate=true,shipments=[],parcels=[],uploadFailure=0,fetchTracking=async()=>({events:[],status:'accepted',origin:'',destination:''})}={}){
- let handler,mutations=0,signed=0;const uploaded=[],removed=[];const data={domestic_parcel_removals:[],shipments:structuredClone(shipments),domestic_parcels:structuredClone(parcels)};
+ let handler,mutations=0,signed=0,photoBatches=0;const uploaded=[],removed=[];const data={waybill_intake_files:[],domestic_parcel_removals:[],shipments:structuredClone(shipments),domestic_parcels:structuredClone(parcels)};
  const profile={id:'user',role,approval_status:active?'approved':'pending',deletion_status:null,name:'User',phone:'2099999999'};
  const activeCargo=r=>!r.deleted_at&&!r.deletion_requested_at;
  const same=(a,b)=>links.receiptKey(a)===links.receiptKey(b);
@@ -28,8 +28,17 @@ function setup({role='member',contactGroups=[],onContactLookup=()=>{},companyApp
   }
   return {select(){return this},eq(k,v){predicates.push(r=>r[k]===v);return this},is(k,v){predicates.push(r=>(r[k]??null)===v);return this},in(k,v){predicates.push(r=>v.includes(r[k]));return this},
    contains(k,v){predicates.push(r=>v.every(x=>(r[k]??[]).includes(x)));return this},
+   overlaps(k,v){predicates.push(r=>v.some(x=>(r[k]??[]).includes(x)));return this},
    ilike(k,v){const term=v.replace(/\\_/g,'_').replace(/%/g,'').toLowerCase();predicates.push(r=>String(r[k]??'').toLowerCase().includes(term));return this},
-   or(){return this},order(k,options={}){orders.push([k,options.ascending!==false]);return this},limit(n){limit=n;return this},range(a,b){range=[a,b];return this},update(v){write=structuredClone(v);return this},insert(v){insert=structuredClone(v);return this},
+   or(filter){
+    if(filter.startsWith('photo_paths.ov.')){
+     photoBatches++;
+     const paths=filter.split('{')[1].split('}')[0].split(',');
+     assert.equal(filter,`photo_paths.ov.{${paths}},photo_path.in.(${paths})`);
+     predicates.push(r=>links.photoPaths(r).some(path=>paths.includes(path)));
+    }
+    return this;
+   },order(k,options={}){orders.push([k,options.ascending!==false]);return this},limit(n){limit=n;return this},range(a,b){range=[a,b];return this},update(v){write=structuredClone(v);return this},insert(v){insert=structuredClone(v);return this},
    async maybeSingle(){const r=result();return {...r,data:r.data?.[0]??null}},async single(){return this.maybeSingle()},then(resolve,reject){return Promise.resolve(result()).then(resolve,reject)}};
  }
  const db={auth:{getUser:async()=>({data:{user:authenticated?{id:'user'}:null},error:!authenticated})},
@@ -58,12 +67,61 @@ function setup({role='member',contactGroups=[],onContactLookup=()=>{},companyApp
    assert.fail(name);
   }};
  vm.runInNewContext(source,{...carriers,...links,...photos,fetchTracking,createClient:()=>db,Deno:{env:{get:()=>''},serve:fn=>{handler=fn}},Request,Response,Date,crypto,Uint8Array,atob,console});
- return {data,uploaded,removed,get mutations(){return mutations},get signed(){return signed},async call(body,token='token'){
+ return {data,uploaded,removed,get mutations(){return mutations},get signed(){return signed},get photoBatches(){return photoBatches},async call(body,token='token'){
   const response=await handler(new Request('https://local.test',{method:'POST',headers:token?{Authorization:`Bearer ${token}`}:{},body:JSON.stringify(body)}));
   return {status:response.status,body:await response.json()};
  }};
 }
 const saveBody={action:'save',link_scope:'statement',statement:ref,carrier:'ANS',tracking_number:'1234567890123',delivery_kind:'province',service_kind:'domestic'};
+const intakeFile=(path,purpose='waybill')=>({path,waybill_intake_batches:{purpose},extracted:[{tracking_number:'OCR-BEFORE-CORRECTION'}]});
+test('one signed gallery, separate waybill photos for city and province even after manual OCR corrections',async()=>{
+ const labels=['intake/a.jpg','intake/b.jpg','intake/c.jpg'];
+ const cargoPhoto='intake/goods.jpg',reference='intake/reference.jpg';
+ const rows=[
+  direct(1,{delivery_kind:'city',photo_path:labels[0],photo_paths:[labels[0],cargoPhoto,labels[1]]}),
+  direct(2,{photo_path:labels[2],photo_paths:[labels[2]]}),
+  direct(3,{tracking_number:null,carrier:null,is_reference_photo:true,photo_path:reference,photo_paths:[reference]})
+ ];
+ for(const role of ['admin','staff','member']){
+  const api=setup({role,shipments:[cargo(1)],parcels:rows});
+  api.data.waybill_intake_files.push(...labels.map(path=>intakeFile(path)),intakeFile(cargoPhoto,'photos'),intakeFile(reference));
+  const result=await api.call({action:'statement_lookup',...ref,grouped:true});
+  assert.equal(result.status,200);assert.equal(api.photoBatches,1);assert.equal(api.signed,5);
+  const [a,b,c]=result.body.parcels;
+  assert.equal(a.photo_urls.length,3);assert.equal(c.photo_urls.length,1);
+  assert.deepEqual(a.waybill_photo_urls,[a.photo_urls[0],a.photo_urls[2]]);
+  assert.deepEqual(b.waybill_photo_urls,b.photo_urls);assert.deepEqual(c.waybill_photo_urls,[]);
+  if(role==='member')assert.deepEqual(a.managed_photos,[]);
+ }
+});
+test('single-number lookup excludes shared links outside the response, removed siblings, cargo-only edits and unverified intake',async()=>{
+ const shared='shared.jpg',archived='archived.jpg',goods='intake/product.jpg',stale='intake/unknown.jpg';
+ const rows=[direct(1,{photo_path:shared}),direct(2,{photo_path:'second.jpg',photo_paths:[shared]}),
+  direct(3,{photo_path:archived}),direct(4,{photo_path:goods,photo_paths:[goods]}),
+  direct(5,{photo_path:stale,photo_paths:[stale]}),direct(6,{photo_path:'legacy.jpg'})];
+ const api=setup({role:'admin',parcels:rows});
+ api.data.waybill_intake_files.push(intakeFile(goods,'photos'));
+ api.data.domestic_parcel_removals.push({parcel_id:id(7),photo_paths:[archived]});
+ for(const row of rows){
+  const result=await api.call({action:'lookup',tracking_number:row.tracking_number});
+  assert.equal(result.body.parcels.length,1);
+  const [visible]=result.body.parcels;
+  assert.ok(visible.photo_urls.length>0);
+  const expected=[id(2),id(6)].includes(row.id)?['https://signed.test/'+row.photo_path]:[];
+  assert.deepEqual(visible.waybill_photo_urls,expected);
+ }
+});
+test('masked recipients and unsigned files cannot acquire a waybill URL',async()=>{
+ const path='intake/denied.jpg';
+ const api=setup({shipments:[cargo(1),cargo(2,{customer_id:'other'})],parcels:[
+  parcel(1,{photo_path:path,photo_paths:[path,'intake/cargo.jpg']}),
+  parcel(2,{shipment_id:2,photo_path:path,photo_paths:[path]})]});
+ api.data.waybill_intake_files.push(intakeFile(path),intakeFile('intake/cargo.jpg','photos'));
+ const own=(await api.call({action:'lookup',tracking_number:parcel(1).tracking_number})).body.parcels[0];
+ assert.equal(own.photo_urls.length,1);assert.equal(own.photo_restricted,true);assert.deepEqual(own.waybill_photo_urls,[]);
+ const other=(await api.call({action:'lookup',tracking_number:parcel(2).tracking_number})).body.parcels[0];
+ assert.equal(other.recipient_masked,true);assert.deepEqual(other.waybill_photo_urls,[]);
+});
 test('anonymous, inactive, customer writes and malformed requests stop before mutation',async()=>{
  assert.equal((await setup().call({action:'lookup'},'')).status,401);
  assert.equal((await setup({authenticated:false}).call({action:'lookup'})).status,401);
@@ -159,6 +217,7 @@ test('batch saves two numbers and two shared private photos atomically; initial 
  const r=await api.call({...batchBody,photos:[png,png]});
  assert.equal(r.status,200);assert.equal(r.body.saved_count,2);assert.equal(calls,2);assert.equal(api.uploaded.length,2);assert.equal(api.signed,2);
  assert.ok(r.body.parcels.every(p=>p.photo_urls.length===2&&p.status==='delivered'&&p.checked_at));
+ assert.ok(r.body.parcels.every(p=>p.waybill_photo_urls.length===0));
  assert.equal(new Set(r.body.parcels.map(p=>p.group_key)).size,1);
  const listed=await api.call({action:'list_groups'});assert.equal(listed.body.parcels.length,2);assert.equal(calls,2,'fresh history is cached');
 });

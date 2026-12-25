@@ -113,8 +113,33 @@ class DocumentTextCatalog {
     }
   }
 
+  // The result card and the exported quotation share the per-box policy.
+  static String quoteWeightGuide(AppLanguage language, double factor) {
+    switch (language) {
+      case AppLanguage.korean:
+        return '용적중량(부피중량, kg) = 가로(cm) × 세로(cm) × 높이(cm) × $factor\n'
+            '박스별로 실제 중량과 용적중량 중 더 무거운 쪽을 기준으로 운임을 계산합니다.';
+      case AppLanguage.english:
+        return 'Volumetric weight (kg) = length (cm) × width (cm) × height (cm) × $factor\n'
+            'Freight is based on the higher of the actual and volumetric weights of each box.';
+      case AppLanguage.lao:
+        return 'ນ້ຳໜັກຕາມປະລິມານ (kg) = ລວງຍາວ (cm) × ລວງກວ້າງ (cm) × ລວງສູງ (cm) × $factor\n'
+            'ຄ່າຂົນສົ່ງແຕ່ລະກ່ອງຄິດຕາມນ້ຳໜັກຕົວຈິງ ຫຼື ນ້ຳໜັກຕາມປະລິມານ ໂດຍເລືອກຄ່າທີ່ສູງກວ່າ.';
+    }
+  }
+
   static DocumentTextContent quotation(String routeLabel, DateTime now,
-      {AppLanguage language = AppLanguage.korean}) {
+      {AppLanguage language = AppLanguage.korean, double volumetricFactor = 0.00022}) {
+    final notes = _quotationNotes(routeLabel, now, language);
+    return DocumentTextContent(
+      language: language,
+      remark: '${quoteWeightGuide(language, volumetricFactor)}\n${notes.remark}',
+      footerLines: notes.footerLines,
+    );
+  }
+
+  static DocumentTextContent _quotationNotes(
+      String routeLabel, DateTime now, AppLanguage language) {
     if (language != AppLanguage.korean) return _localized(routeLabel, now, language, true);
     final key = RouteCatalog.formRouteKeyFor(routeLabel);
     String remark;

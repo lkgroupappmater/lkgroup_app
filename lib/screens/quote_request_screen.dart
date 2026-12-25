@@ -13,6 +13,7 @@ import '../core/app_language.dart';
 import '../core/route_catalog.dart';
 import '../core/money_format.dart';
 import '../core/document_amounts.dart';
+import '../core/document_text_catalog.dart';
 import '../core/ui_localizations.dart';
 import '../services/exchange_rate_service.dart';
 import '../services/quote_freight_calculator.dart';
@@ -1058,6 +1059,11 @@ class _QuoteRequestBodyState extends State<QuoteRequestBody> {
               ),
             ),
             const SizedBox(height: 12),
+            Text(
+              DocumentTextCatalog.quoteWeightGuide(widget.language, result.volumetricFactor),
+              style: const TextStyle(fontSize: 13, height: 1.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),

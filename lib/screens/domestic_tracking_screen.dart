@@ -17,6 +17,42 @@ import '../models/app_user.dart';
 import '../services/domestic_tracking_service.dart';
 import '../services/shipment_filter_options_service.dart';
 
+// Batch registrations can put the same signed photo on several waybills.
+// Keep those images in the group gallery without guessing from row order.
+class _DeliveryPhotos {
+  _DeliveryPhotos(List<Map<String, dynamic>> rows) {
+    for (final row in rows) {
+      final urls = (row['photo_urls'] as List? ?? [row['photo_url']])
+          .whereType<String>().where((url) => url.trim().isNotEmpty).toSet();
+      for (final url in urls) {
+        if (!all.add(url)) _shared.add(url);
+      }
+      _byRow[row] = urls;
+    }
+  }
+
+  final all = <String>{};
+  final _shared = <String>{};
+  final _byRow = <Map<String, dynamic>, Set<String>>{};
+
+  bool contains(Map<String, dynamic> row, String url) => _byRow[row]!.contains(url);
+
+  Set<String> waybill(Map<String, dynamic> row) {
+    final visible = _byRow[row]!;
+    if (row['is_reference_photo'] == true || visible.isEmpty) return {};
+    final linked = row['waybill_photo_urls'];
+    if (linked is List) {
+      return linked.whereType<String>().where(visible.contains).toSet();
+    }
+    // Older responses can include appended cargo images. Only trust the
+    // primary if the complete list is visible and the image isn't shared.
+    final primary = row['photo_url'] ?? visible.first;
+    if (row['photo_restricted'] == true || primary is! String ||
+        !visible.contains(primary) || _shared.contains(primary)) return {};
+    return {primary};
+  }
+}
+
 class DomesticTrackingScreen extends StatelessWidget {
   const DomesticTrackingScreen({
     super.key,
@@ -195,12 +231,15 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
     TextButton(key:ValueKey('domestic-edit-${row['id']}'),onPressed:_busy?null:()=>_edit(row),child:Text(t('edit'))),
     TextButton(key:ValueKey('domestic-delete-${row['id']}'),onPressed:_busy?null:()=>_remove([row]),child:Text(t('delete'))),
   ]);
-  Widget _managedPhoto(String url,List<Map<String,dynamic>> rows){
+  Widget _managedPhoto(String url,List<Map<String,dynamic>> rows, _DeliveryPhotos photos){
     Map<String,dynamic>? photo;
     final linked=<Map<String,dynamic>>[];
     for(final row in rows){
+      if (!photos.contains(row, url)) continue;
+      // A read-only owner has the signed URL but no managed storage path.
+      linked.add(row);
       for(final item in row['managed_photos'] as List? ?? []){
-        if(item['url']==url){photo=Map<String,dynamic>.from(item);linked.add(row);break;}
+        if(item['url']==url){photo=Map<String,dynamic>.from(item);break;}
       }
     }
     return Column(mainAxisSize:MainAxisSize.min,children:[_photoView(url),
@@ -385,10 +424,7 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
       final statement = first['statement'] ?? first['cargo'];
       final title = statement is Map ? '${t('statementNumber')}: ${statement['receipt_number'] ?? statement['box_number']}'
           : first['reference_number'] != null ? '${t('${first['reference_type']}')}: ${first['reference_number']}' : t('linkLegacy');
-      final photos = <String>{};
-      for (final row in rows) {
-        photos.addAll((row['photo_urls'] as List? ?? [if (row['photo_url'] != null) row['photo_url']]).cast<String>());
-      }
+      final photos = _DeliveryPhotos(rows);
       return Card(key: ValueKey('statement-group-${entry.key}'), margin: const EdgeInsets.symmetric(vertical: 12),
         child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SelectableText(title, style: Theme.of(context).textTheme.titleLarge),
@@ -397,10 +433,9 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
           if (isOperator) TextButton.icon(onPressed: _busy ? null : () => _edit(null, first), icon: const Icon(Icons.add), label: Text(t('addWaybill'))),
           if(isOperator&&rows.any((r)=>r['can_manage']==true)) TextButton.icon(onPressed:_busy?null:()=>_addReferencePhotos(rows.firstWhere((r)=>r['can_manage']==true)),icon:const Icon(Icons.image_outlined),label:Text(intakeText(widget.language,'addReferencePhotos'))),
           const SizedBox(height: 12),
-          Text(t('photo'), style: Theme.of(context).textTheme.titleSmall),
-          if (photos.isEmpty) Text(t(rows.any((r) => r['photo_restricted'] == true) ? 'restricted' : 'noPhoto')),
-          Wrap(spacing: 12, runSpacing: 12, children: photos.map((url)=>_managedPhoto(url,rows)).toList()),
-          ...rows.map(_card),
+          for (final row in rows)
+            if (row['is_reference_photo'] != true) _card(row, photos),
+          _gallery(rows, photos),
         ])));
     }).toList();
   }
@@ -417,15 +452,28 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
   // Otherwise keep the group within the exact link supplied by the tracking API.
   List<Widget> _customerGroups() {
     final groups = <(String, String, String, (String, String)?, Object?), List<Map<String, dynamic>>>{};
+    // Cargo-only rows can omit the recipient. Resolve them within the exact
+    // statement only when there is one unambiguous, unmasked recipient.
+    final recipients = <String, Set<(String, String)>>{};
+    for (final row in _rows) {
+      final group = row['group_key']?.toString().trim();
+      if (group == null || group.isEmpty || row['recipient_masked'] != false) continue;
+      final person = cargoResultRecipientKey(row['receiver_name'], row['receiver_phone']);
+      if (person != null) (recipients[group] ??= {}).add(person);
+    }
     for (final row in _rows) {
       final link = row['statement'] ?? row['cargo'];
       final route = link is Map ? '${link['route'] ?? ''}'.trim() : '';
       final year = link is Map ? '${link['shipment_year'] ?? ''}'.trim() : '';
       final voyage = cargoResultVoyageKey(link is Map ? link['voyage'] : null);
-      final identity = row['recipient_masked'] == false
-          ? cargoResultRecipientKey(row['receiver_name'], row['receiver_phone']) : null;
-      final trusted = identity != null && route.isNotEmpty && year.isNotEmpty && voyage.isNotEmpty;
       final group = row['group_key']?.toString().trim();
+      var identity = row['recipient_masked'] == false
+          ? cargoResultRecipientKey(row['receiver_name'], row['receiver_phone']) : null;
+      if (identity == null && row['is_reference_photo'] == true &&
+          row['recipient_masked'] == false && recipients[group]?.length == 1) {
+        identity = recipients[group]!.single;
+      }
+      final trusted = identity != null && route.isNotEmpty && year.isNotEmpty && voyage.isNotEmpty;
       final fallback = group != null && group.isNotEmpty
           ? (group, row['receiver_name']?.toString().trim(), row['receiver_phone']?.toString().trim())
           : _parcelIdentity(row);
@@ -433,7 +481,8 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
       (groups[key] ??= []).add(row);
     }
     return groups.values.map((rows) {
-      final first = rows.first;
+      final first = rows.firstWhere((row) => row['is_reference_photo'] != true, orElse: () => rows.first);
+      final photos = _DeliveryPhotos(rows);
       final link = first['statement'] ?? first['cargo'];
       final trip = link is Map ? [
         RouteCatalog.localizedLabel('${link['route'] ?? ''}', widget.language),
@@ -450,16 +499,41 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
           Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
             child: Text([if (recipient.isNotEmpty) recipient, tripAndCount].join('\n'),
               style: Theme.of(context).textTheme.titleSmall)),
-          for (final row in rows) _customerParcel(row),
+          for (final row in rows)
+            if (row['is_reference_photo'] != true) _customerParcel(row, photos),
+          if (photos.all.isNotEmpty || rows.any((r) => r['is_reference_photo'] == true))
+            _gallery(rows, photos),
         ]),
       );
     }).toList();
   }
 
-  Widget _customerParcel(Map<String, dynamic> row) {
+  Widget _gallery(List<Map<String, dynamic>> rows, _DeliveryPhotos photos) {
+    final reference = rows.where((r) => r['is_reference_photo'] == true);
+    final id = reference.isNotEmpty
+        ? _parcelIdentity(reference.first)
+        : ('gallery', _parcelIdentity(rows.first));
+    Widget contents() {
+      if (photos.all.isEmpty) {
+        return Text(t(rows.any((r) => r['photo_restricted'] == true) ? 'restricted' : 'noPhoto'));
+      }
+      return Wrap(key: _parcelWidgetKey('domestic-gallery', _parcelIdentity(rows.first)),
+        spacing: 12, runSpacing: 12, children: [
+          for (final url in photos.all)
+            if (isOperator) _managedPhoto(url, rows, photos) else _photoView(url),
+        ]);
+    }
+    if (isOperator && (photos.all.isEmpty || reference.length == rows.length)) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(t('photo'), style: Theme.of(context).textTheme.titleSmall),
+        contents(),
+      ]);
+    }
+    return _summary(id, t('photo'), contents);
+  }
+
+  Widget _customerParcel(Map<String, dynamic> row, _DeliveryPhotos photos) {
     final id = _parcelIdentity(row);
-    final open = _expandedParcels.contains(id);
-    final photoOnly = row['is_reference_photo'] == true;
     final cargo = row['cargo'];
     final statement = row['statement'] ?? cargo;
     final reference = row['reference_number'];
@@ -469,33 +543,36 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
       if (receipt != null && '$receipt'.isNotEmpty) "${t('statementNumber')}: $receipt",
       if (reference != null && '$reference'.isNotEmpty) "${t('${row['reference_type']}')}: $reference",
       if (box != null && '$box'.isNotEmpty) "${intakeText(widget.language, 'box')}: $box",
-      if (!photoOnly && row['status'] != null) t(row['status']),
+      if (row['status'] != null) t(row['status']),
     ];
-    final title = photoOnly ? t('photo') : [row['carrier_name'], row['tracking_number']]
+    final title = [row['carrier_name'], row['tracking_number']]
         .whereType<String>().where((s) => s.isNotEmpty).join(' · ');
-    final photos = (row['photo_urls'] as List? ?? [if (row['photo_url'] != null) row['photo_url']]).whereType<String>();
+    return _summary(id, title, () => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (statement == null && reference == null) Text(t('linkLegacy')),
+      _card(row, photos),
+    ]), subtitle: summary.isEmpty ? null : summary.join(' · '));
+  }
+
+  void _toggleParcel(Object id) => setState(() {
+    if (!_expandedParcels.remove(id)) _expandedParcels.add(id);
+  });
+
+  Widget _summary(Object id, String title, Widget Function() contents, {String? subtitle}) {
+    final open = _expandedParcels.contains(id);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Semantics(expanded: open, child: ListTile(
         key: _parcelWidgetKey('domestic-summary', id),
         dense: true,
         title: Text(title),
-        subtitle: summary.isEmpty ? null : Text(summary.join(' · ')),
+        subtitle: subtitle == null ? null : Text(subtitle),
         trailing: RotatedBox(
           quarterTurns: open ? 2 : 0,
           child: const Icon(Icons.expand_more_rounded),
         ),
-        onTap: () => setState(() {
-          if (open) { _expandedParcels.remove(id); } else { _expandedParcels.add(id); }
-        }),
+        onTap: () => _toggleParcel(id),
       )),
       if (open) Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (statement == null && reference == null) Text(t('linkLegacy')),
-          if (!photoOnly) _card(row),
-          Text(t('photo'), style: Theme.of(context).textTheme.titleSmall),
-          if (photos.isEmpty) Text(t(row['photo_restricted'] == true ? 'restricted' : 'noPhoto')),
-          Wrap(spacing: 12, runSpacing: 12, children: photos.map(_photoView).toList()),
-        ])),
+        child: contents()),
     ]);
   }
 
@@ -506,8 +583,7 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
     ]))),
     child: Image.network(url, height: 160, width: 180, fit: BoxFit.contain, errorBuilder: (_, __, ___) => SizedBox(width: 180, child: Text(t('REQUEST_FAILED')))));
 
-  Widget _card(Map<String, dynamic> r) {
-    if(r['is_reference_photo']==true)return const SizedBox.shrink();
+  Widget _card(Map<String, dynamic> r, _DeliveryPhotos photos) {
     final integration = r['integration'];
     final notice = ['planned', 'connection_required'].contains(integration)
         ? t('connection')
@@ -518,6 +594,9 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
         : null;
     final events = (r['events'] as List? ?? []).cast<Map>();
     final id = _parcelIdentity(r);
+    final waybill = photos.waybill(r);
+    final togglePhoto = isOperator && waybill.isNotEmpty;
+    final showPhoto = !isOperator || _expandedParcels.contains(id);
     final expanded = _expandedHistory.contains(id);
     final displayedEvents = expanded ? events.reversed : events.take(1);
     final cargo = r['cargo'];
@@ -533,10 +612,28 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 6),
-            SelectableText(
-              '${r['tracking_number']}',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Row(children: [
+              Flexible(child: SelectableText(
+                '${r['tracking_number']}',
+                key: _parcelWidgetKey('domestic-number', id),
+                onTap: togglePhoto ? () => _toggleParcel(id) : null,
+                style: Theme.of(context).textTheme.titleLarge,
+              )),
+              if (togglePhoto) IconButton(
+                tooltip: intakeText(widget.language, 'waybill'),
+                onPressed: () => _toggleParcel(id),
+                icon: Icon(showPhoto ? Icons.expand_less : Icons.image_outlined),
+              ),
+            ]),
+            if (showPhoto && waybill.isNotEmpty)
+              Wrap(key: _parcelWidgetKey('domestic-waybill-photo', id),
+                spacing: 12, runSpacing: 12, children: waybill.map(_photoView).toList()),
+            if (waybill.isEmpty && r['photo_restricted'] == true)
+              Text(t('restricted'))
+            else if (waybill.isEmpty && photos.all.isNotEmpty)
+              Text(t('galleryOnly'), style: Theme.of(context).textTheme.bodySmall)
+            else if (!isOperator && waybill.isEmpty)
+              Text(t('noPhoto')),
             if (r['can_manage'] == true && isOperator) _managementActions(r),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
