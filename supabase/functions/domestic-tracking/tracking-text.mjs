@@ -24,6 +24,7 @@ const places = new Map([
   ['ຊຽງຂວາງ', '씨엥쿠앙', 'Xieng Khouang'],
   ['ເຊໂນ', '세노', 'Seno'],
   ['ນະຄອນຫຼວງວຽງຈັນ', '비엔티안', 'Vientiane'],
+  ['ນະຄອນຫຼວງ', '수도 비엔티안', 'Vientiane Capital'],
   ['ວຽງຈັນ', '비엔티안', 'Vientiane'],
   ['ປາກເຊ', '팍세', 'Pakse'],
   ['ປາກລາຍ', '팍라이', 'Pak Lay'],
@@ -44,6 +45,9 @@ const facilities = new Map([
 const phrases = new Map([
   ['ສຳເລັດການຮັບຝາກ ຂອບໃຈທີ່ໃຊ້ບໍລິການ',pair('물품 인수 처리가 완료되었습니다. 이용해 주셔서 감사합니다.','Parcel handover complete. Thank you for using our service.')],
   ['ຮັບພັດສະດຸແລ້ວ',pair('물품을 인수했습니다.','Parcel received.')],
+  ['ຮັບພັດສະດຸ',pair('물품 접수','Parcel accepted')],
+  ['ຮອດສາຂາແລ້ວ',pair('지점에 도착했습니다.','The parcel has arrived at the branch.')],
+  ['ຮັບແລ້ວ',pair('접수 완료','Received')],
   ['ພັດສະດຸຖືກຕີກັບສາຂາຕົ້ນທາງແລ້ວ',pair('발송 지점으로 반송되었습니다.','The parcel has been returned to the sending branch.')],
   ['ສາງຫລືສູນທີ່ຍິງຮັບບໍ່ຖືກກັບປາຍທາງຂອງບິນ',pair('입고 스캔한 창고 또는 센터가 송장에 적힌 목적지와 다릅니다.','The receiving warehouse or center does not match the destination on the waybill.')],
   ['ຍິງເຄື່ອງເຂົ້າອັດຕະໂນມັດກ່ອນຍິງອອກ',pair('출고 스캔 전에 자동으로 입고 처리되었습니다.','The parcel was checked in automatically before the outbound scan.')],
@@ -62,6 +66,10 @@ function translator(lang,lookup){
   }
   function place(raw){
     let value=clean(raw),suffix='';
+    // A HAL scan may include a coded distribution center in either field.
+    // Only localize recognized place names here. Never translate the code.
+    const center=value.match(/^(DC-\d+)([ -]+)(.+)$/iu);
+    if(center)return center[1]+center[2]+(places.get(center[3])?.[lang]||center[3]);
     for(const [prefix,label] of facilities){
       if(!value.startsWith(prefix))continue;
       suffix=label[lang];
@@ -94,26 +102,42 @@ function translator(lang,lookup){
       const rest=value.slice(prefix.length).trim();
       if(rest&&[...facilities.keys()].some(key=>rest.startsWith(key)))return before+place(rest)+after;
     }
-    if(value.startsWith('ສາຂາ'))return place(value);
+    if(/^DC-\d+[ -]/iu.test(value)||places.has(value)||
+       [...facilities.keys()].some(prefix=>value.startsWith(prefix)))return place(value);
     if(value.startsWith('ເບີໂທ'))return (ko?'전화 ':'Tel. ')+value.slice('ເບີໂທ'.length).trim();
     if(value.startsWith('ເຄື່ອງ:'))return (ko?'장비 ':'Machine ')+value.slice('ເຄື່ອງ:'.length).trim();
     if(value.startsWith('ຊ່ອງ:'))return (ko?'분류구 ':'Chute ')+value.slice('ຊ່ອງ:'.length).trim();
-    // Driver names, identifiers and other appended fields stay verbatim.
+    // Localize the title only. Never send personal names or attached IDs
+    // to the translation endpoint, even if a name is the first segment.
+    const person=value.match(/^((?:[A-Z0-9]+(?:-[A-Z0-9]+)*[ -]+)?)(ທ້າວ |ນາງ |ທ\.|ນ\.)\s*(.+)$/iu);
+    if(person){
+      const [,code,title,fullName]=person;
+      return code+(ko?fullName+'님':(title.startsWith('ທ')?'Mr. ':'Ms. ')+fullName);
+    }
     if(!primary||!lao.test(value))return value;
     return lookup(value,lang)||value;
   }
-  return {place,message:raw=>clean(raw).split(/ +- */u).map((v,i)=>segment(v,i===0)).join(' · ')};
+  return {place,message:raw=>clean(raw).split(/ +[-–—] */u).map((v,i)=>segment(v,i===0)).join(' · ')};
 }
 
 // Only new, short Lao phrases/locations go to LK's existing translation endpoint.
 // Never send the parcel, rider suffix, contacts, numbers, staff notes or storage URLs.
 async function translateMissing(missing,token,fetcher){
   if(!missing.size||!token)return;
-  const texts=[...missing.keys()];
+  // The translation API accepts eight unique strings per request.
+  // Share one deadline so older scans cannot delay the lookup.
+  const pending=[...missing.keys()];
+  const signal=AbortSignal.timeout(3500);
   await Promise.all(['ko','en'].map(async lang=>{
+    for(let start=0;start<pending.length&&!signal.aborted;start+=8){
+      const texts=pending.slice(start,start+8);
+      if(!await translateBatch(lang,texts))break;
+    }
+  }));
+  async function translateBatch(lang,texts){
     try{
       const response=await fetcher('https://lkgrouptrading.com/api/translate',{
-        method:'POST',redirect:'error',signal:AbortSignal.timeout(3500),
+        method:'POST',redirect:'error',signal,
         headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
         body:JSON.stringify({source_lang:'lo',target_lang:lang,texts})
       });
@@ -124,15 +148,16 @@ async function translateMissing(missing,token,fetcher){
         if(typeof t==='string'&&t.length<=400&&
           (lang==='ko'?/[가-힣]/u:/[a-z]/iu).test(t)&&!/[<>\d]/u.test(t))missing.get(texts[i])[lang]=t.trim();
       });
-    }catch{/* The original tracking result remains usable even without translation. */}
-  }));
+      return true;
+    }catch{return false;}
+  }
 }
 
 export async function localizeTracking(parcels,token,fetcher=globalThis.fetch){
   const missing=new Map(),tasks=[];
   let unresolved=false;
   function lookup(text,lang){
-    if(missing.size<8&&/^[\u0E81-\u0EDF ]{2,120}$/u.test(text)&&
+    if(/^[\u0E81-\u0EDF ]{2,120}$/u.test(text)&&
        !/^[ທນ]\.|^(?:ທ້າວ|ນາງ)|[໐-໙]/u.test(text)&&!missing.has(text))missing.set(text,{});
     if(missing.has(text))unresolved=true;
     return missing.get(text)?.[lang];
