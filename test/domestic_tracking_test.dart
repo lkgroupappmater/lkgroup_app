@@ -218,13 +218,13 @@ void main() {
     'receiver_name': 'Sample', 'receiver_phone': '02012345678', 'recipient_masked': false,
   };
   Future<void> photoResults(WidgetTester tester, List<Map<String, dynamic>> rows,
-      {bool manage = false}) async {
+      {bool manage = false, AppLanguage language = AppLanguage.korean}) async {
     tester.view.physicalSize = const Size(1000, 3600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: DomesticTrackingScreen(
-      language: AppLanguage.korean, manage: manage,
+      language: language, manage: manage,
       user: AppUser(id: 'test', role: manage ? UserRole.admin : UserRole.member),
       loadFilterBatches: () async => [],
       callApi: (action, body) async => {'parcels': rows},
@@ -232,7 +232,7 @@ void main() {
     await tester.pumpAndSettle();
     if (!manage) {
       await tester.enterText(find.byType(TextField).first, 'LKS 03');
-      await tester.tap(find.text(domesticText(AppLanguage.korean, 'search')));
+      await tester.tap(find.text(domesticText(language, 'search')));
       await tester.pumpAndSettle();
     }
   }
@@ -423,6 +423,40 @@ void main() {
     expect(calls, ['list_groups']);
     expect(tester.takeException(), isNull);
   });
+  for (final language in AppLanguage.values) {
+    testWidgets('member opens details and reads the entire history in ${language.code}', (tester) async {
+      final row = localizedRow('long');
+      row['events'] = [
+        for (var i = 10; i >= 1; i--)
+          {
+            'occurred_at': DateTime.utc(2026, 9, i).toIso8601String(),
+            'source': 'carrier', 'status': 'in_transit',
+            'location': 'ສາຂາປາກເຊ $i',
+            'location_i18n': {'ko': '팍세 $i 지점', 'en': 'Pakse $i branch'},
+            'description': 'ຮອດສາຂາແລ້ວ $i',
+            'description_i18n': {'ko': '지점 도착 $i', 'en': 'Arrived at branch $i'},
+          },
+      ];
+      await photoResults(tester, [row], language: language);
+      await tester.tap(find.byKey(const ValueKey('domestic-summary-long')));
+      await tester.pumpAndSettle();
+      expect(find.text('ສາຂາປາກເຊ 10'), findsOneWidget);
+      expect(find.text('ສາຂາປາກເຊ 1'), findsNothing);
+      await tester.tap(find.text(domesticText(language, 'expandHistory')));
+      await tester.pumpAndSettle();
+      for (var i = 1; i <= 10; i++) {
+        expect(find.text('ສາຂາປາກເຊ $i'), findsOneWidget);
+        expect(find.text('ຮອດສາຂາແລ້ວ $i'), findsOneWidget);
+        final ko = language == AppLanguage.korean ? findsOneWidget : findsNothing;
+        final en = language == AppLanguage.english ? findsOneWidget : findsNothing;
+        expect(find.text('팍세 $i 지점'), ko);
+        expect(find.text('지점 도착 $i'), ko);
+        expect(find.text('Pakse $i branch'), en);
+        expect(find.text('Arrived at branch $i'), en);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('member details skip masked, absent, duplicate or source-less translations', (tester) async {
     await photoResults(tester, [
       localizedRow('a'),
