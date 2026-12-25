@@ -620,9 +620,13 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
                 style: Theme.of(context).textTheme.titleLarge,
               )),
               if (togglePhoto) IconButton(
+                key: _parcelWidgetKey('domestic-toggle-photo', id),
                 tooltip: intakeText(widget.language, 'waybill'),
                 onPressed: () => _toggleParcel(id),
-                icon: Icon(showPhoto ? Icons.expand_less : Icons.image_outlined),
+                // Reuse glyphs already bundled in the installed Android release.
+                icon: showPhoto
+                    ? const RotatedBox(quarterTurns: 2, child: Icon(Icons.expand_more_rounded))
+                    : const Icon(Icons.image_outlined),
               ),
             ]),
             if (showPhoto && waybill.isNotEmpty)

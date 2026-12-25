@@ -257,7 +257,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(photoUrls(tester), [front]);
     expect(find.byKey(const ValueKey('domestic-photo-delete-a.jpg')), findsNothing);
-    await tester.tap(find.byIcon(Icons.expand_less));
+    await tester.tap(find.byKey(const ValueKey('domestic-toggle-photo-a')));
     await tester.pumpAndSettle();
     await tester.tap(gallery);
     await tester.pumpAndSettle();
