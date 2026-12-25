@@ -6,6 +6,7 @@ import png from 'npm:pngjs@7.0.0';
 import { decode as decodeWebp, getWebpInfo, parseRiff } from 'npm:@stacksjs/ts-webp@0.1.7';
 import { Buffer } from 'node:buffer';
 import { readReceiptNumbers } from './receipt-barcode.mjs';
+import { readThermalHal } from './hal-thermal.mjs';
 
 export function decodeReceiptImage(bytes:Uint8Array) {
   try {
@@ -27,6 +28,7 @@ export function decodeReceiptImage(bytes:Uint8Array) {
       if (!width || !height || width * height > 5_000_000 || Math.max(width,height) > 8000) return [];
       image = decodeWebp(bytes);
     } else return [];
-    return readReceiptNumbers(image, {BitArray, Code128Reader});
+    const numbers = readReceiptNumbers(image, {BitArray, Code128Reader});
+    return numbers.length ? numbers : readThermalHal(image, {BitArray, Code128Reader});
   } catch { return []; }
 }
