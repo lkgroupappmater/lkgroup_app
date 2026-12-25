@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {stripTypeScriptTypes} from 'node:module';
+import {readWaybillOcr} from './waybill-ocr.mjs';
 import * as validation from './validation.mjs';
 import * as registry from './registry.mjs';
 import * as autoMerge from './auto-merge.mjs';
@@ -41,7 +42,7 @@ function setup({role='admin',active=true,authenticated=true,data:initial={},ocr=
    if(name==='customer_registry_resolve_source')return {data:true};
    assert.fail(name);
   }};
- vm.runInNewContext(source,{...validation,...registry,...autoMerge,customerCodeJson,decodeReceiptImage:()=>barcodeNumbers,createClient:()=>db,Deno:{env:{get:()=> 'configured'},serve:fn=>handler=fn},Request,Response,Date,crypto,Uint8Array,TextDecoder,AbortSignal,console,
+ vm.runInNewContext(source,{readWaybillOcr,...validation,...registry,...autoMerge,customerCodeJson,decodeReceiptImage:()=>barcodeNumbers,createClient:()=>db,Deno:{env:{get:()=> 'configured'},serve:fn=>handler=fn},Request,Response,Date,crypto,Uint8Array,TextDecoder,AbortSignal,console,
   fetch:async(_url,options)=>{ocrCalls++;ocrBody=JSON.parse(options.body);return new Response(JSON.stringify({output:[{content:[{type:'output_text',text:JSON.stringify(ocr)}]}]}),{status:ocrFailure?503:200});}});
  return {data,writes,rpcCalls,signed,get ocrCalls(){return ocrCalls},get ocrBody(){return ocrBody},async call(body,token='valid'){
   const r=await handler(new Request('https://test.invalid',{method:'POST',headers:token?{Authorization:`Bearer ${token}`}:{},body:JSON.stringify(body)}));return {status:r.status,body:await r.json()};
@@ -71,7 +72,7 @@ test('OCR drafts preserve uncertainty, cache results, and never register parcels
 });
 test('OCR failure leaves a verified photo for manual review, and clears retry lock',async()=>{
  const api=setup({data:ready,ocrFailure:true}),r=await api.call({action:'scan',batch_id:'batch',file_id:'file'});
- assert.equal(r.status,502);assert.equal(api.data.waybill_intake_files[0].scan_started_at,null);assert.equal(api.data.waybill_intake_files[0].scan_attempts,1);
+ assert.equal(r.status,502);assert.equal(r.body.error,'OCR_UNAVAILABLE');assert.equal(api.data.waybill_intake_files[0].scan_error,'OCR_UNAVAILABLE');assert.equal(api.data.waybill_intake_files[0].scan_started_at,null);assert.equal(api.data.waybill_intake_files[0].scan_attempts,1);
  assert.equal((await api.call({action:'preview',batch_id:'batch'})).body.photos.length,1);assert.equal(api.rpcCalls.length,0);
 });
 test('every entry needs review and an owned verified image; duplicates never commit',async()=>{
@@ -227,4 +228,21 @@ test('Lao Post barcode scan and cached review populate the existing parcel regis
  const writes=api.rpcCalls.filter(c=>c.name==='commit_waybill_intake');
  assert.equal(writes.length,1);
  assert.deepEqual([writes[0].args.p_values[0].carrier,writes[0].args.p_values[0].tracking_number],['LAOPOST',code]);
+});
+
+test('barcode-only courier scans save the proposed carrier in the draft, never in a parcel before review',async()=>{
+  for(const [code,carrier] of [['VTE11122233344','HAL'],['8260000012345','ANS'],['JTLA123456789012','JT'],['VT1234567890123','MIXAY'],['VT123-45678-90123','MIXAY']]){
+    const api=setup({data:ready,barcodeNumbers:[code],ocrFailure:true});
+    for(let pass=0;pass<2;pass++){
+      const response=await api.call({action:'scan',batch_id:'batch',file_id:'file'});
+      assert.equal(response.status,200);
+      const [draft]=response.body.waybills;
+      assert.equal(draft.carrier,carrier);
+      assert.equal(draft.tracking_number,code);
+      assert.equal(api.data.waybill_intake_files[0].extracted[0].carrier,carrier);
+    }
+    assert.equal(api.ocrCalls,1);
+    assert.equal(api.rpcCalls.length,0);
+    assert.equal(api.data.domestic_parcels.length,0);
+  }
 });

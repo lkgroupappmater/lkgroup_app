@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lkgroup_app/core/app_language.dart';
+import 'package:lkgroup_app/core/waybill_intake_text.dart';
 import 'package:lkgroup_app/core/domestic_tracking_text.dart';
 import 'package:lkgroup_app/screens/domestic_tracking_screen.dart';
 import 'package:lkgroup_app/services/domestic_tracking_service.dart';
@@ -251,8 +252,64 @@ void main() {
     expect(find.text('EARLIEST SCAN'),findsOneWidget);expect(tester.getTopLeft(find.text('EARLIEST SCAN')).dy,lessThan(tester.getTopLeft(find.text('LATEST SCAN')).dy));
     await tester.tap(find.byKey(const ValueKey('domestic-history-timeline')));await tester.pumpAndSettle();expect(find.text('EARLIEST SCAN'),findsNothing);expect(tester.takeException(),isNull);
   });
-  test('carrier detection is conservative and leaves numeric ANS candidates for confirmation', () {
+  testWidgets('typing a number selects a carrier until the operator chooses one', (tester) async {
+    await editor(tester, (_, body) async => <String, dynamic>{});
+    final field = find.byKey(const Key('delivery-tracking-number'));
+    await tester.enterText(field, '8260000012345');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('carrier-ANS')), findsOneWidget);
+    await choose(tester, 'HAL');
+    await tester.enterText(field, '8260000012346');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('carrier-HAL')), findsOneWidget);
+  });
+  test('manual correction after a failed scan respects choice, conflict and printed brand', () {
+    final blank = WaybillCarrierChoice.fromScan({});
+    blank.changeNumber('8260000012345');
+    expect(blank.carrier, 'ANS');
+    blank.changeNumber('826000001234');
+    expect(blank.carrier, isEmpty);
+    blank.choose('JT');
+    blank.changeNumber('VTE12345678901');
+    expect(blank.carrier, 'JT');
+    blank.choose('');
+    blank.changeNumber('VTE12345678901');
+    expect(blank.carrier, 'HAL');
+    final fromBarcode = WaybillCarrierChoice.fromScan({
+      'carrier':'HAL', 'decoded_barcode':'VTE12345678901', 'tracking_number':'VTE12345678901',
+    });
+    fromBarcode.changeNumber('8260000012345');
+    expect(fromBarcode.carrier, 'ANS');
+    final printed = WaybillCarrierChoice.fromScan({'carrier':'JT', 'carrier_text':'J&T'});
+    printed.changeNumber('8260000012345');
+    expect(printed.carrier, 'JT');
+    final conflicting = WaybillCarrierChoice.fromScan({'barcode_conflict':true});
+    conflicting.changeNumber('8260000012345');
+    expect(conflicting.carrier, isEmpty);
+    conflicting.choose('ANS');
+    expect(conflicting.carrier, 'ANS');
+  });
+  test('OCR reasons are readable from JSON or map responses in all app languages', () {
+    const keys = ['OCR_AUTH','OCR_QUOTA','OCR_RATE_LIMIT','OCR_MODEL','OCR_UNAVAILABLE',
+      'OCR_RESPONSE','OCR_REQUEST','OCR_RETRY_LIMIT','OCR_NOT_CONFIGURED'];
+    for (final key in keys) {
+      final details = {'error':key};
+      expect(WaybillIntakeService.errorCode(details),key);
+      expect(WaybillIntakeService.errorCode(jsonEncode(details)),key);
+      for (final language in AppLanguage.values) {
+        expect(intakeWords[key]![language.index],isNotEmpty);
+        expect(intakeText(language,key),intakeWords[key]![language.index]);
+      }
+    }
+    expect(WaybillIntakeService.errorCode('unavailable'),'REQUEST_FAILED');
+    expect(intakeText(AppLanguage.korean,'OCR_RETRY_LIMIT'),contains('3회'));
+  });
+  test('carrier suggestions distinguish ANS from other numeric waybills', () {
     expect(DomesticTrackingService.detectCarrier('vte12345678901'), 'HAL');
+    expect(DomesticTrackingService.detectCarrier('826 00000 12345'), 'ANS');
+    expect(DomesticTrackingService.detectCarrier('826000001234'), isNull);
+    expect(DomesticTrackingService.detectCarrier('82600000123456'), isNull);
+    expect(DomesticTrackingService.detectCarrier('9000012345678'), isNull);
     expect(DomesticTrackingService.detectCarrier('JTLA123456789012'), 'JT');
     expect(DomesticTrackingService.detectCarrier('VT123-12345-12345'), 'MIXAY');
     expect(DomesticTrackingService.detectCarrier('VT1231234512345'), 'MIXAY');

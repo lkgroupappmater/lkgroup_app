@@ -9,10 +9,11 @@ class DomesticTrackingException implements Exception {
 
 class DomesticTrackingService {
   static String? get currentUserId => SupabaseService.isReady ? SupabaseService.client.auth.currentUser?.id : null;
-  // Only validated formats select a carrier; numeric identifiers stay a suggestion.
+  // Only the confirmed ANS prefix is eligible for a numeric suggestion.
   static String? detectCarrier(String value) {
     final n = value.toUpperCase().replaceAll(RegExp(r'\s'), '');
     if (RegExp(r'^VTE\d{11}$').hasMatch(n)) return 'HAL';
+    if (RegExp(r'^826\d{10}$').hasMatch(n)) return 'ANS';
     if (RegExp(r'^JTLA\d{12}$').hasMatch(n)) return 'JT';
     if (RegExp(r'^VT\d{3}-\d{5}-\d{5}$').hasMatch(n) ||
         RegExp(r'^VT\d{13}$').hasMatch(n)) return 'MIXAY';

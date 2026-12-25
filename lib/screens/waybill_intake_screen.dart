@@ -15,12 +15,14 @@ class WaybillIntakeScreen extends StatefulWidget {
 }
 class _IntakeDraft {
   _IntakeDraft(Map<String,dynamic> row, this.fileIndex, this.fileId, this.photo, this.candidates, this.target, this.kind, this.service)
-    : number=TextEditingController(text:'${row['tracking_number']??''}'), name=TextEditingController(text:'${row['receiver_name']??''}'), phone=TextEditingController(text:'${row['receiver_phone']??''}'), carrier='${row['carrier']??''}', note='${row['note']??''}';
+    : number=TextEditingController(text:'${row['tracking_number']??''}'), name=TextEditingController(text:'${row['receiver_name']??''}'), phone=TextEditingController(text:'${row['receiver_phone']??''}'), choice=WaybillCarrierChoice.fromScan(row), note='${row['note']??''}';
   final TextEditingController number,name,phone;
   final int fileIndex;
   final String fileId;
   String photo;
-  String carrier,note,target,kind,service;
+  final WaybillCarrierChoice choice;
+  String get carrier => choice.carrier;
+  String note,target,kind,service;
   List<Map<String,dynamic>> candidates;
   bool confirmed=false,reference=false;
   void dispose(){number.dispose();name.dispose();phone.dispose();}
@@ -78,6 +80,14 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
       final r=await WaybillIntakeService.call('scan',{'batch_id':_batch!['batch_id'],'file_id':id,'force_rescan':rescan});found=r['waybills'] as List;photo='${r['photo_url']}';
     }catch(e){note=error(e);if(_uploaded.contains(id)){try{final r=await WaybillIntakeService.call('verify',{'batch_id':_batch!['batch_id'],'file_id':id});photo='${r['photo_url']}';}catch(_){}}}
     if(!valid)return;
+    // A failed retry must not discard numbers the operator has typed.
+    if (rescan && found.isEmpty) {
+      for (final draft in _drafts.where((d) => d.fileIndex == i)) {
+        draft.note = note.isEmpty ? t('failed') : note;
+        draft.confirmed = false;
+      }
+      return;
+    }
     if(found.isEmpty)found=[{'note':note.isEmpty?t('failed'):note}];
     final next=<_IntakeDraft>[];
     for(final raw in found){
@@ -85,7 +95,7 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
       try{
         if(_fixed!=null){candidates=[{..._fixed!,'label':[_fixed!['receiver_name'],_fixed!['statement']?['receipt_number'],_fixed!['reference']?['reference_number'],_fixed!['shipment_id']].where((v)=>v!=null).join(' · ')}];}
         else{final key='${w['receiver_name']}|${w['receiver_phone']}';final pending=_matchCache.putIfAbsent(key,()async{final r=await WaybillIntakeService.call('candidates',{'receiver_name':w['receiver_name']??'','receiver_phone':w['receiver_phone']??''});return (r['candidates'] as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();});try{candidates=await pending;}catch(_){_matchCache.remove(key);rethrow;}}
-      }catch(e){w['note']=error(e);}
+      }catch(e){if ('${w['note'] ?? ''}'.isEmpty) w['note']=error(e);}
       final exact=candidates.where((c)=>c['exact']==true).toList();
       final target=_fixed!=null?'0':exact.length==1?'${candidates.indexOf(exact.single)}':'';
       next.add(_IntakeDraft(w,i,id,photo,candidates,target,'${_fixed?['delivery_kind']??'province'}','${_fixed?['service_kind']??'domestic'}'));
@@ -122,8 +132,8 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
     })),
     if(!d.reference&&d.carrier=='ANS')Text(t('ansNumberHelp')),
     if(!d.reference) ...[
-    TextFormField(controller:d.number,enabled:!_busy,maxLength:40,decoration:InputDecoration(labelText:t('tracking')),onChanged:(_)=>setState(()=>d.confirmed=false)),
-    DropdownButtonFormField<String>(key:ValueKey('carrier-${identityHashCode(d)}-${d.carrier}'),initialValue:d.carrier,isExpanded:true,decoration:InputDecoration(labelText:t('carrier')),items:[DropdownMenuItem(value:'',child:Text(t('selectCarrier'))),...DomesticTrackingService.carriers.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value)))],onChanged:_busy?null:(v)=>setState((){d.carrier=v??'';d.confirmed=false;})),
+    TextFormField(controller:d.number,enabled:!_busy,maxLength:40,decoration:InputDecoration(labelText:t('tracking')),onChanged:(number)=>setState((){d.choice.changeNumber(number);d.confirmed=false;})),
+    DropdownButtonFormField<String>(key:ValueKey('carrier-${identityHashCode(d)}-${d.carrier}'),initialValue:d.carrier,isExpanded:true,decoration:InputDecoration(labelText:t('carrier')),items:[DropdownMenuItem(value:'',child:Text(t('selectCarrier'))),...DomesticTrackingService.carriers.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value)))],onChanged:_busy?null:(v)=>setState((){d.choice.choose(v);d.confirmed=false;})),
     TextFormField(controller:d.name,readOnly:_fixed!=null,enabled:!_busy,maxLength:160,decoration:InputDecoration(labelText:t('receiver')),onChanged:(_)=>setState((){d.confirmed=false;d.target='';})),
     TextFormField(controller:d.phone,readOnly:_fixed!=null,enabled:!_busy,maxLength:40,decoration:InputDecoration(labelText:t('phone')),onChanged:(_)=>setState((){d.confirmed=false;d.target='';})),
     ],

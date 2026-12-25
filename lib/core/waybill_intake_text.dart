@@ -134,6 +134,14 @@ const intakeWords = <String, List<String>> {
     "The ID, name / phone pair or waybill is already in use. Review a merge for duplicate customers.",
     "ID, ຊື່/ເບີໂທ ຫຼື ໃບສົ່ງຖືກໃຊ້ແລ້ວ. ຖ້າລູກຄ້າຊ້ຳ ໃຫ້ກວດການລວມ."
   ],
+  "OCR_AUTH": ["문자 인식 서비스의 인증 또는 접근 권한을 확인해 주세요. 직접 입력은 가능합니다.", "Check the OCR service credentials and access. Manual entry is available.", "ກວດສອບສິດເຂົ້າໃຊ້ OCR. ປ້ອນເອງໄດ້."],
+  "OCR_QUOTA": ["문자 인식 서비스의 잔액 또는 사용 한도를 확인해 주세요. 직접 입력은 가능합니다.", "Check the OCR service balance or usage limit. Manual entry is available.", "ກວດສອບຍອດເງິນ ຫຼື ຂີດຈຳກັດການໃຊ້ OCR. ປ້ອນເອງໄດ້."],
+  "OCR_RATE_LIMIT": ["문자 인식 요청이 많습니다. 잠시 후 다시 시도하거나 직접 입력해 주세요.", "Too many OCR requests. Retry shortly or enter the details manually.", "ມີຄຳຂໍ OCR ຫຼາຍ. ລອງໃໝ່ພາຍຫຼັງ ຫຼື ປ້ອນເອງ."],
+  "OCR_MODEL": ["사용 가능한 문자 인식 모델이 없습니다. 관리자에게 설정 확인을 요청하고 직접 입력해 주세요.", "No OCR model is available. Ask an administrator to check settings and enter details manually.", "ບໍ່ມີໂມເດວ OCR ທີ່ໃຊ້ໄດ້. ແຈ້ງຜູ້ດູແລລະບົບ ແລະ ປ້ອນເອງ."],
+  "OCR_UNAVAILABLE": ["문자 인식 서비스가 일시적으로 응답하지 않습니다. 다시 시도하거나 직접 입력해 주세요.", "OCR is temporarily unavailable. Retry or enter the details manually.", "OCR ບໍ່ຕອບສະໜອງຊົ່ວຄາວ. ລອງໃໝ່ ຫຼື ປ້ອນເອງ."],
+  "OCR_RESPONSE": ["문자 인식 결과를 읽을 수 없습니다. 사진을 확인하고 직접 입력해 주세요.", "Unreadable OCR response. Check the photo and enter details manually.", "ອ່ານຜົນ OCR ບໍ່ໄດ້. ກວດຮູບ ແລະ ປ້ອນເອງ."],
+  "OCR_REQUEST": ["문자 인식 요청이 거절됐습니다. 사진과 서버 설정을 확인하거나 직접 입력해 주세요.", "OCR request rejected. Check the image and service settings or enter details manually.", "ຄຳຂໍ OCR ຖືກປະຕິເສດ. ກວດຮູບ ແລະ ການຕັ້ງຄ່າ ຫຼື ປ້ອນເອງ."],
+  "OCR_RETRY_LIMIT": ["이 사진은 이미 3회 인식했습니다. 원본을 확인하고 직접 입력해 주세요.", "This photo has been scanned three times. Check the original and enter the details manually.", "ສະແກນຮູບນີ້ແລ້ວ 3 ຄັ້ງ. ກວດຮູບ ແລະ ປ້ອນເອງ."],
   "OCR_NOT_CONFIGURED": [
     "자동 인식 서버 설정을 확인해야 합니다. 직접 입력은 가능합니다.",
     "Recognition is not configured. You can enter details manually.",
