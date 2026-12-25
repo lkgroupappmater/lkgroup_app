@@ -1,4 +1,5 @@
 import { isLaoPostTracking, laoPostCaptionNumbers } from './lao-post.mjs';
+import { jtOrMixayCarrier } from './receipt-barcode.mjs';
 
 export const MAX_FILES = 50;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -83,15 +84,42 @@ function applyDecodedNumbers(drafts, decoded) {
   // Associate a physical barcode only with an exact transcription in a group
   // photo. For an incomplete single label, require one compatible payload.
   if (!drafts.length) {
-    for (const value of decoded.filter(n => /^(?:\d{13}|VTE\d{11})$/.test(n) || isLaoPostTracking(n))) {
-      drafts.push({carrier:isLaoPostTracking(value) ? 'LAOPOST' : barcodeCarrier(value), tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
+    for (const value of decoded.filter(n => /^(?:\d{13}|VTE\d{11})$/.test(n) || isLaoPostTracking(n) || jtOrMixayCarrier(n))) {
+      drafts.push({carrier:isLaoPostTracking(value) ? 'LAOPOST' : barcodeCarrier(value) || jtOrMixayCarrier(value), tracking_number:value, decoded_barcode:value, receiver_name:'', receiver_phone:'',
         note:'Barcode read. Check the courier and recipient on the original receipt before saving.'});
     }
     return;
   }
+  const regional = decoded.filter(jtOrMixayCarrier);
   const postal = decoded.filter(isLaoPostTracking);
   for (const d of drafts) {
     if (d.barcode_conflict) continue;
+    if (regional.length) {
+      // Never lend one label's barcode to a different recipient in a group.
+      // Preserve the printed Mixay hyphens when the barcode omits them.
+      const caption = (d.tracking_text || '').toUpperCase().replace(/\s/g, '');
+      const printed = d.tracking_number || caption;
+      const key = n => n.replace(/-/g, '');
+      const match = regional.find(n => key(n) === key(printed)) ||
+        (drafts.length === 1 && decoded.length === 1 ? regional[0] : '');
+      if (match) {
+        const code = jtOrMixayCarrier(match);
+        const brands = printedCarriers(d.carrier_text || '');
+        if ((d.carrier && d.carrier !== code) || brands.some(c => c !== code) ||
+            /\bEMS\b/i.test(d.carrier_text || '') || (printed && key(printed) !== key(match))) {
+          d.barcode_conflict = true;
+          d.tracking_number = '';
+          d.note = 'Barcode and printed label disagree. Check the original photo.';
+          continue;
+        }
+        d.carrier = code;
+        d.tracking_number = jtOrMixayCarrier(printed) === code ? printed : match;
+        d.decoded_barcode = match;
+        d.note = d.note.replace(/^Carrier logo\/name is unclear\. Select the carrier after checking the photo\.\s*/, '') ||
+          'Tracking number read from the barcode. Check the other fields against the photo.';
+        continue;
+      }
+    }
     if (!d.carrier && !printedCarriers(d.carrier_text || '').length && !/\bEMS\b/i.test(d.carrier_text || '') &&
         !laoPostCaptionNumbers(d.tracking_text || '').length) {
       // Preserve the recipient association on a group photo. A lone barcode
@@ -233,6 +261,7 @@ export function normalizeDrafts(data, decoded = [], cached = false) {
   }).filter(d => {
     const uniqueNumber = (d.carrier === 'ANS' && d.tracking_number) ||
       (d.carrier === 'HAL' && /^VTE\d{11}$/.test(d.tracking_number)) ||
+      (d.carrier && d.tracking_number && jtOrMixayCarrier(d.decoded_barcode) === d.carrier) ||
       (d.carrier === 'LAOPOST' && isLaoPostTracking(d.tracking_number));
     if (!uniqueNumber) return true;
     const key = d.carrier + ':' + d.tracking_number;

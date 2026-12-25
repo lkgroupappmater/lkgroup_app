@@ -1,5 +1,13 @@
 import { isLaoPostTracking } from './lao-post.mjs';
 
+// Keep the same complete formats accepted by web and app manual entry.
+// A bare numeric ID is not evidence for either of these two carriers.
+export function jtOrMixayCarrier(value) {
+  if (/^JTLA\d{12}$/.test(value)) return 'JT';
+  if (/^VT(?:\d{13}|\d{3}-\d{5}-\d{5})$/.test(value)) return 'MIXAY';
+  return '';
+}
+
 // Code 128 includes its own checksum. Combine scanlines before decoding to tolerate
 // marker ink on screenshots and pale or broken bars on thermal paper.
 export function readReceiptNumbers(image, {BitArray, Code128Reader}) {
@@ -25,7 +33,7 @@ export function readReceiptNumbers(image, {BitArray, Code128Reader}) {
       for (let direction = 0; direction < 2; direction++) {
         try {
           const number = reader.decodeRow(0, bits, hints).getText();
-          if (/^(?:\d{13}|VTE\d{11})$/.test(number) || isLaoPostTracking(number)) { found.add(number); return; }
+          if (/^(?:\d{13}|VTE\d{11})$/.test(number) || isLaoPostTracking(number) || jtOrMixayCarrier(number)) { found.add(number); return; }
         } catch { /* This threshold may not separate every bar. */ }
         if (!direction) bits.reverse();
       }

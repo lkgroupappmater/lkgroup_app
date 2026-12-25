@@ -33,6 +33,20 @@ test('printed evidence, conflicts and unrelated numbers are protected',()=>{
   assert.deepEqual(pair(scan(conflict,[],true)),[['','']]);
 });
 
+test('J&T and Mixay require full physical barcodes and unambiguous matching',()=>{
+  const jt='JTLA123456789012', vt='VT1234567890123', printed='VT123-45678-90123';
+  for (const invalid of ['JTLA12345678901','XXJTLA123456789012','VT123-4567890123','VT12345678901234']) {
+    assert.deepEqual(scan([],[invalid]),[]);
+  }
+  assert.deepEqual(pair(scan([blank],[jt])),[[jt,'JT']]);
+  assert.deepEqual(pair(scan([{...blank,tracking_text:printed}],[vt])),[[printed,'MIXAY']]);
+  assert.equal(scan([{...blank,tracking_text:jt,decoded_barcode:jt}])[0].carrier,'');
+  assert.equal(scan([{...blank,carrier_text:'HAL'}],[jt])[0].barcode_conflict,true);
+  assert.equal(scan([{...blank,tracking_text:'JTLA123456789013'}],[jt])[0].barcode_conflict,true);
+  const rows = [{...blank,tracking_text:vt},{...blank,tracking_text:jt},blank];
+  assert.deepEqual(pair(scan(rows,[jt,vt])),[[vt,'MIXAY'],[jt,'JT'],['','']]);
+});
+
 test('group photos retain number-to-recipient mapping and never fill an ambiguous row',()=>{
   const rows=[{...blank,tracking_text:ans,receiver_name:'A'},{...blank,tracking_text:hal,receiver_name:'B'},blank];
   const result=scan(rows,[hal,ans]);
