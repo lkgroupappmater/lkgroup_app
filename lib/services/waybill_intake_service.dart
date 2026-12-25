@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -12,7 +13,49 @@ class IntakeFile {
   String get mime => name.toLowerCase().endsWith('.png') ? 'image/png' : name.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg';
 }
 
+// Each photo draft owns its own choice. Preserve printed and manual carriers,
+// but allow a number-only suggestion to follow a corrected tracking number.
+class WaybillCarrierChoice {
+  WaybillCarrierChoice.fromScan(Map<String, dynamic> row)
+      : carrier = '${row['carrier'] ?? ''}',
+        _conflict = row['barcode_conflict'] == true {
+    final number = '${row['tracking_number'] ?? ''}';
+    final fromNumber = '${row['carrier_text'] ?? ''}'.trim().isEmpty &&
+        row['decoded_barcode'] == number &&
+        DomesticTrackingService.detectCarrier(number) == carrier;
+    _locked = carrier.isNotEmpty && !fromNumber;
+  }
+
+  String carrier;
+  final bool _conflict;
+  bool _locked = false;
+
+  void changeNumber(String number) {
+    if (!_locked && !_conflict) {
+      carrier = DomesticTrackingService.detectCarrier(number) ?? '';
+    }
+  }
+
+  void choose(String? value) {
+    carrier = value ?? '';
+    _locked = carrier.isNotEmpty;
+  }
+}
+
 class WaybillIntakeService {
+  static String errorCode(Object? details) {
+    if (details is String) {
+      try {
+        details = jsonDecode(details);
+      } on FormatException {
+        return 'REQUEST_FAILED';
+      }
+    }
+    return details is Map && details['error'] is String
+        ? details['error'] as String
+        : 'REQUEST_FAILED';
+  }
+
   static Future<List<IntakeFile>> pick() async {
     final selected = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'webp']);
     final files = <IntakeFile>[];
@@ -32,7 +75,7 @@ class WaybillIntakeService {
       if (data['error'] != null) throw DomesticTrackingException('${data['error']}');
       return data;
     } on FunctionException catch(e) {
-      throw DomesticTrackingException(e.details is Map ? '${e.details['error'] ?? 'REQUEST_FAILED'}' : 'REQUEST_FAILED');
+      throw DomesticTrackingException(errorCode(e.details));
     }
   }
   static Future<Map<String,dynamic>> begin(List<IntakeFile> files, String purpose, {int? shipmentId, Map<String,dynamic>? fixedLink}) {
