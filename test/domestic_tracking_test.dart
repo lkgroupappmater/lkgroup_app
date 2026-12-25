@@ -361,6 +361,95 @@ void main() {
     expect(find.text('EARLIEST SCAN'),findsOneWidget);expect(tester.getTopLeft(find.text('EARLIEST SCAN')).dy,lessThan(tester.getTopLeft(find.text('LATEST SCAN')).dy));
     await tester.tap(find.byKey(const ValueKey('domestic-history-timeline')));await tester.pumpAndSettle();expect(find.text('EARLIEST SCAN'),findsNothing);expect(tester.takeException(),isNull);
   });
+  Map<String, dynamic> localizedRow(String id) => {
+    ...photoRow(id, []),
+    'origin': 'ວຽງຈັນ', 'destination': 'ປາກເຊ',
+    'route_i18n': {'ko': '비엔티안 → 팍세', 'en': 'Vientiane → Pakse'},
+    'events': [
+      {
+        'occurred_at': '2026-09-28T03:08:00Z', 'source': 'carrier', 'status': 'in_transit',
+        'location': 'ສາຂາປາກເຊ', 'location_i18n': {'ko': '팍세 지점', 'en': 'Pakse branch'},
+        'description': 'ຮອດສາຂາແລ້ວ', 'description_i18n': {'ko': '지점 도착', 'en': 'Arrived at branch'},
+      },
+      {
+        'occurred_at': '2026-09-26T04:32:00Z', 'source': 'carrier', 'status': 'accepted',
+        'location': 'ສາຂາວຽງຈັນ', 'location_i18n': {'ko': '비엔티안 지점', 'en': 'Vientiane branch'},
+        'description': 'ຮັບພັດສະດຸ', 'description_i18n': {'ko': '택배 접수', 'en': 'Parcel received'},
+      },
+    ],
+  };
+  testWidgets('route and history translations follow each original and switch in place', (tester) async {
+    tester.view.physicalSize = const Size(1000, 2800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final calls = <String>[];
+    Future<void> show(AppLanguage language) async {
+      await tester.pumpWidget(MaterialApp(home: DomesticTrackingScreen(
+        language: language, user: const AppUser(id: 'test', role: UserRole.admin),
+        manage: true, loadFilterBatches: () async => [],
+        callApi: (action, body) async {
+          calls.add(action);
+          return {'parcels': [localizedRow('localized')]};
+        },
+      )));
+      await tester.pumpAndSettle();
+    }
+    void expectInOrder(List<String> lines) {
+      var previous = -1.0;
+      for (final line in lines) {
+        final text = find.text(line);
+        expect(text, findsOneWidget);
+        final top = tester.getTopLeft(text).dy;
+        expect(top, greaterThan(previous));
+        previous = top;
+      }
+    }
+    await show(AppLanguage.korean);
+    expectInOrder(['ວຽງຈັນ → ປາກເຊ', '비엔티안 → 팍세', 'ສາຂາປາກເຊ', '팍세 지점', 'ຮອດສາຂາແລ້ວ', '지점 도착']);
+    expect(find.text('택배 접수'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('domestic-history-localized')));
+    await tester.pumpAndSettle();
+    expectInOrder(['ສາຂາວຽງຈັນ', '비엔티안 지점', 'ຮັບພັດສະດຸ', '택배 접수', '팍세 지점']);
+    await show(AppLanguage.english);
+    expect(find.text('팍세 지점'), findsNothing);
+    expectInOrder(['ວຽງຈັນ → ປາກເຊ', 'Vientiane → Pakse', 'ສາຂາວຽງຈັນ', 'Vientiane branch',
+      'ຮັບພັດສະດຸ', 'Parcel received', 'ສາຂາປາກເຊ', 'Pakse branch', 'ຮອດສາຂາແລ້ວ', 'Arrived at branch']);
+    await show(AppLanguage.lao);
+    expectInOrder(['ວຽງຈັນ → ປາກເຊ', 'ສາຂາວຽງຈັນ', 'ຮັບພັດສະດຸ', 'ສາຂາປາກເຊ', 'ຮອດສາຂາແລ້ວ']);
+    for (final line in ['Vientiane → Pakse', 'Vientiane branch', 'Arrived at branch', '비엔티안 → 팍세', '팍세 지점', '지점 도착']) {
+      expect(find.text(line), findsNothing);
+    }
+    expect(calls, ['list_groups']);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('member details skip masked, absent, duplicate or source-less translations', (tester) async {
+    await photoResults(tester, [
+      localizedRow('a'),
+      {...localizedRow('masked'), 'recipient_masked': true},
+      {...photoRow('partial', []), 'route_i18n': {'ko': 'hidden route'}, 'events': [
+        {
+          'occurred_at': '2026-09-26T04:32:00Z', 'source': 'carrier', 'status': 'accepted',
+          'location': '   ', 'location_i18n': {'ko': 'hidden location'},
+          'description': 'ສຳເລັດ HAL', 'description_i18n': {'ko': ' ສຳເລັດ  hal '},
+        },
+      ]},
+      {...photoRow('origin', []), 'origin': 'ວຽງຈັນ', 'destination': null,
+        'route_i18n': {'en': 'Vientiane → —', 'ko': '  '}},
+    ]);
+    for (final id in ['a', 'masked', 'partial', 'origin']) {
+      await tester.tap(find.byKey(ValueKey('domestic-summary-$id')));
+      await tester.pumpAndSettle();
+    }
+    for (final line in ['비엔티안 → 팍세', '팍세 지점', '지점 도착']) {
+      expect(find.text(line), findsOneWidget);
+    }
+    expect(find.textContaining('ສຳເລັດ'), findsOneWidget);
+    expect(find.text('ວຽງຈັນ → —'), findsOneWidget);
+    expect(find.text('Vientiane → —'), findsNothing);
+    expect(find.textContaining('hidden'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('typing a number selects a carrier until the operator chooses one', (tester) async {
     await editor(tester, (_, body) async => <String, dynamic>{});
     final field = find.byKey(const Key('delivery-tracking-number'));

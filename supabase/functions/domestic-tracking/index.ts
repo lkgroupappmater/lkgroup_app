@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { CARRIERS, STATUSES, trackingNumber, carrierUrl, fetchTracking, mergeEvents, canSeePhoto, laoTimestamp } from './carriers.mjs';
 import { receiptKey, statementInput, referenceInput, rowStatement, canManageParcel, mapLimited, maskName, maskPhone, photoPaths, deliveryGroup } from './statements.mjs';
+import { localizeTracking } from './tracking-text.mjs';
 import { decodePhotos, readBody, MAX_PHOTOS } from './photos.mjs';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS'};
 const json=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{...cors,'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -182,7 +183,8 @@ Deno.serve(async req=>{
      if(url&&parcels[i].photo_urls.includes(url))parcels[i].waybill_photo_urls.push(url);
     }
    }
-   return parcels;
+   // Translate only the fields the caller is allowed to read, never the DB row.
+   return await localizeTracking(parcels,token);
   }
   async function present(rows:any[]){return await serializeRows(await refreshRows(rows));}
   async function uploadPhotos(body:any,existing:string[]=[],folder=crypto.randomUUID()){

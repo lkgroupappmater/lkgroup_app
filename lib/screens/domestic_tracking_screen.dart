@@ -584,6 +584,25 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
     child: Image.network(url, height: 160, width: 180, fit: BoxFit.contain, errorBuilder: (_, __, ___) => SizedBox(width: 180, child: Text(t('REQUEST_FAILED')))));
 
   Widget _card(Map<String, dynamic> r, _DeliveryPhotos photos) {
+    // The carrier text stays authoritative. Read localized lines at build
+    // time so changing the language keeps the current lookup and history.
+    String normalized(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+    List<Widget> trackingText(String original, Object? translations, {TextStyle? style}) {
+      if (original.trim().isEmpty) return const [];
+      final language = widget.language;
+      final value = r['recipient_masked'] != true && language != AppLanguage.lao && translations is Map
+          ? translations[language.code] : null;
+      final translated = value is String ? value.trim() : '';
+      return [
+        Text(original, style: style),
+        if (translated.isNotEmpty && normalized(translated) != normalized(original))
+          Text(translated, style: Theme.of(context).textTheme.bodyMedium),
+      ];
+    }
+
+    final origin = '${r['origin'] ?? ''}'.trim();
+    final destination = '${r['destination'] ?? ''}'.trim();
+    final route = '${origin.isEmpty ? '—' : origin} → ${destination.isEmpty ? '—' : destination}';
     final integration = r['integration'];
     final notice = ['planned', 'connection_required'].contains(integration)
         ? t('connection')
@@ -651,10 +670,13 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
             if ('${r['receiver_name'] ?? ''}'.isNotEmpty) Text('${t('receiver')}: ${r['receiver_name']}'),
             if ('${r['receiver_phone'] ?? ''}'.isNotEmpty) Text('${t('phone')}: ${r['receiver_phone']}'),
             if (r['recipient_masked'] == true) Text(t('recipientMasked'), style: Theme.of(context).textTheme.bodySmall),
-            if ('${r['origin']}${r['destination']}'.isNotEmpty)
+            if (origin.isNotEmpty || destination.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text('${r['origin']} → ${r['destination']}'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: trackingText(route, r['route_i18n']),
+                ),
               ),
             Text(
               '${t('synced')}: ${DomesticTrackingService.laoDate(r['synced_at'])}',
@@ -733,11 +755,12 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
                             DomesticTrackingService.laoDate(e['occurred_at']),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
-                          Text(
+                          ...trackingText(
                             '${e['location'] ?? ''}',
+                            e['location_i18n'],
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          Text('${e['description'] ?? ''}'),
+                          ...trackingText('${e['description'] ?? ''}', e['description_i18n']),
                           Text(
                             '${t(e['source'] == 'staff' ? 'staff' : 'carrierSource')} · ${t(e['status'])}',
                             style: Theme.of(context).textTheme.bodySmall,

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {stripTypeScriptTypes} from 'node:module';
 import * as carriers from './carriers.mjs';
 import * as links from './statements.mjs';
+import {localizeTracking} from './tracking-text.mjs';
 import * as photos from './photos.mjs';
 const source=stripTypeScriptTypes(fs.readFileSync(new URL('./index.ts',import.meta.url),'utf8').replace(/^import .+;\n/gm,''),{mode:'transform'});
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -66,7 +67,7 @@ function setup({role='member',contactGroups=[],onContactLookup=()=>{},companyApp
    }
    assert.fail(name);
   }};
- vm.runInNewContext(source,{...carriers,...links,...photos,fetchTracking,createClient:()=>db,Deno:{env:{get:()=>''},serve:fn=>{handler=fn}},Request,Response,Date,crypto,Uint8Array,atob,console});
+ vm.runInNewContext(source,{...carriers,...links,...photos,localizeTracking,fetchTracking,createClient:()=>db,Deno:{env:{get:()=>''},serve:fn=>{handler=fn}},Request,Response,Date,crypto,Uint8Array,atob,console});
  return {data,uploaded,removed,get mutations(){return mutations},get signed(){return signed},get photoBatches(){return photoBatches},async call(body,token='token'){
   const response=await handler(new Request('https://local.test',{method:'POST',headers:token?{Authorization:`Bearer ${token}`}:{},body:JSON.stringify(body)}));
   return {status:response.status,body:await response.json()};
@@ -338,4 +339,32 @@ test('contact search uses the authenticated owner, bounded pages, and never retu
  }
  const big=setup({role:'staff',contactGroups:[{parcel_ids:Array(201).fill(id(1))}]});
  assert.equal((await big.call({action:'contact_lookup',name:'Sample'})).body.error,'NARROW_SEARCH');
+});
+
+test('authorized tracking lookups localize route and all carrier events after redaction without persisting translations',async()=>{
+ const input=parcel(1,{origin:'ໂພນປາເປົ້າ',destination:'ອັດຕະປື (ສາມັກຄີໄຊ1)',events:[
+  {key:'last',occurred_at:'2026-09-20T00:00:00Z',status:'delivered',source:'carrier',location:'ສາຂາ ອັດຕະປື (ສາມັກຄີໄຊ1)',description:'ສຳເລັດການຮັບຝາກ ຂອບໃຈທີ່ໃຊ້ບໍລິການ'},
+  {key:'first',occurred_at:'2026-09-18T00:00:00Z',status:'accepted',source:'carrier',location:'ສູນຄັດແຍກປາກເຊ',description:'ພັດສະດຸຮອດ ສູນຄັດແຍກປາກເຊ'},
+  {key:'note',source:'staff',location:'ປາກເຊ',description:'ຮັບພັດສະດຸແລ້ວ'}
+ ]});
+ for(const role of ['member','admin','staff','partner']){
+  const api=setup({role,shipments:[cargo(1)],parcels:[input]});
+  const result=await api.call({action:'lookup',tracking_number:input.tracking_number,grouped:true});
+  assert.equal(result.status,200);
+  const row=result.body.parcels[0];
+  assert.equal(row.route_i18n.ko,'폰파빠오 → 앗따쁘 (사막키싸이 1)');
+  assert.equal(row.route_i18n.en,'Phonpapao → Attapeu (Samakkhixay 1)');
+  assert.equal(row.events[0].location_i18n.ko,'앗따쁘 (사막키싸이 1) 지점');
+  assert.match(row.events[0].description_i18n.en,/Thank you/);
+  assert.equal(row.events[1].location_i18n.en,'Pakse sorting center');
+  assert.match(row.events[1].description_i18n.ko,/팍세 분류센터에 도착/);
+  assert.deepEqual(row.events[2],input.events[2]);
+  assert.deepEqual(row.events.map(e=>e.description),input.events.map(e=>e.description));
+  assert.deepEqual(api.data.domestic_parcels[0],input);
+ }
+ const other=setup({shipments:[cargo(1,{customer_id:'someone-else'})],parcels:[input]});
+ const masked=(await other.call({action:'lookup',tracking_number:input.tracking_number})).body.parcels[0];
+ assert.equal(masked.recipient_masked,true);assert.equal(masked.origin,'');
+ assert.equal(masked.route_i18n,undefined);
+ assert.ok(masked.events.every(e=>!e.description&&!e.location&&!e.location_i18n&&!e.description_i18n));
 });
