@@ -4,7 +4,8 @@ import { candidates, code } from './review.mjs';
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const ss = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const pack = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const packageRelationships = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const packageContentTypes = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
 export const headers = [
   '검토 그룹',
@@ -236,7 +237,7 @@ export function workbook(snapshot, now = new Date()) {
     files[path] = strToU8(body);
   };
   const relationships = (entries) =>
-    xml + '<Relationships xmlns="' + pack + '">' + entries.map(([type, target], i) =>
+    xml + '<Relationships xmlns="' + packageRelationships + '">' + entries.map(([type, target], i) =>
       '<Relationship Id="rId' + (i + 1) + '" Type="' + office + '/' + type + '" Target="' + target + '"/>'
     ).join('') + '</Relationships>';
   const sheetPath = (i) => 'worksheets/sheet' + (i + 1) + '.xml';
@@ -247,8 +248,8 @@ export function workbook(snapshot, now = new Date()) {
   ];
   part(
     '[Content_Types].xml',
-    xml + '<Types xmlns="' + pack +
-      '/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    xml + '<Types xmlns="' + packageContentTypes +
+      '"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
       overrides.map(([path, type]) =>
         '<Override PartName="/xl/' + path + '" ContentType="' + contentType + type + '+xml"/>'
       ).join('') + '</Types>',
