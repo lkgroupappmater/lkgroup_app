@@ -155,6 +155,133 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
   });
+  group('domestic contact lookup', () {
+    final name = find.byKey(const Key('domestic-contact-name'));
+    final phone = find.byKey(const Key('domestic-contact-phone'));
+    Future<void> open(WidgetTester tester, UserRole role, AppLanguage language,
+        List<Map<String, dynamic>> calls) async {
+      tester.view.physicalSize = const Size(1000, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: DomesticTrackingScreen(
+        user: AppUser(id: 'demo', role: role), language: language,
+        manage: role != UserRole.member,
+        loadFilterBatches: () async => const [
+          ShipmentBatchOption(route: 'sea', year: 2026, voyage: '08'),
+        ],
+        callApi: (action, body) async {
+          calls.add({'action': action, ...body});
+          if (action != 'contact_lookup' || body['page'] != 0) {
+            return {'parcels': [], 'has_more': false};
+          }
+          return {
+            'parcels': [{
+              'id': 'demo-waybill', 'group_key': 'demo-group', 'statement': statement,
+              'receiver_name': 'Demo', 'receiver_phone': '02000000000',
+              'recipient_masked': false, 'carrier_name': 'HAL', 'carrier': 'HAL',
+              'tracking_number': 'TEST1234', 'status': 'registered', 'events': [],
+              'delivery_kind': 'province', 'service_kind': 'domestic',
+            }],
+            'has_more': true,
+          };
+        },
+      )));
+      await tester.pumpAndSettle();
+      if (role != UserRole.member) {
+        expect(calls.single['action'], 'list_groups');
+        calls.clear();
+      }
+      expect(name, findsNothing);
+      await tester.enterText(find.byType(TextField).first, 'DEMO 01');
+      await choose(tester, 'contact');
+      await tester.pumpAndSettle();
+      expect(find.text(domesticText(language, 'contactHint')), findsOneWidget);
+      expect(name, findsOneWidget);
+      expect(phone, findsOneWidget);
+    }
+
+    Future<void> search(WidgetTester tester, AppLanguage language) async {
+      await tester.tap(find.text(domesticText(language, 'search')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('contact search uses both fields and trip filters across pages', (tester) async {
+      final calls = <Map<String, dynamic>>[];
+      const lang = AppLanguage.korean;
+      await open(tester, UserRole.member, lang, calls);
+      await choose(tester, 'sea');
+      await choose(tester, '2026');
+      await choose(tester, '08');
+      await tester.enterText(name, '  가상 회사  ');
+      await tester.enterText(phone, ' +856 (20) 0000-0000 ');
+      expect(calls, isEmpty);
+      await search(tester, lang);
+      final expected = {
+        'action': 'contact_lookup', 'name': '가상 회사', 'phone': '+856 (20) 0000-0000',
+        'route': 'sea', 'shipment_year': '2026', 'voyage': '08', 'page': 0, 'grouped': true,
+      };
+      expect(calls.single, expected);
+      expect(find.text('HAL · TEST1234'), findsOneWidget);
+      await tester.tap(find.text(domesticText(lang, 'more')));
+      await tester.pumpAndSettle();
+      expect(calls.last, {...expected, 'page': 1});
+      expect(find.text(domesticText(lang, 'contactEmpty')), findsOneWidget);
+      await tester.enterText(name, '수정');
+      await tester.pumpAndSettle();
+      expect(find.text(domesticText(lang, 'prev')), findsNothing);
+      expect(calls.length, 2);
+      await search(tester, lang);
+      expect(calls.last, {...expected, 'name': '수정'});
+      await choose(tester, 'statement');
+      await tester.pumpAndSettle();
+      expect(find.text('HAL · TEST1234'), findsNothing);
+      await search(tester, lang);
+      expect(calls.last['action'], 'statement_lookup');
+      expect(calls.last['statement_number'], 'DEMO 01');
+      expect(calls.last.containsKey('phone'), isFalse);
+      expect(calls.last.containsKey('name'), isFalse);
+    });
+
+    for (final role in [UserRole.staff, UserRole.admin, UserRole.partner]) {
+      testWidgets('operator can search by company or phone alone as ${role.name}', (tester) async {
+        final calls = <Map<String, dynamic>>[];
+        final lang = role == UserRole.staff ? AppLanguage.lao : AppLanguage.english;
+        await open(tester, role, lang, calls);
+        await tester.enterText(name, 'ທົດສອບ');
+        expect(calls, isEmpty);
+        await search(tester, lang);
+        expect(calls.single, {
+          'action': 'contact_lookup', 'name': 'ທົດສອບ', 'phone': '',
+          'route': '', 'shipment_year': null, 'voyage': '', 'page': 0, 'grouped': true,
+        });
+        await tester.enterText(name, '');
+        await tester.enterText(phone, '0000');
+        await search(tester, lang);
+        expect(calls.last['action'], 'contact_lookup');
+        expect(calls.last['phone'], '0000');
+        expect(calls.last['name'], '');
+        expect(calls.length, 2);
+      });
+    }
+
+    testWidgets('invalid or blank contact searches do not reach the API', (tester) async {
+      final calls = <Map<String, dynamic>>[];
+      const lang = AppLanguage.english;
+      await open(tester, UserRole.member, lang, calls);
+      for (final (n, p) in [
+        ('', ''), ('A  ', ''), ('--', '1234'), ('', '012'),
+        ('', '0000000000000000'), ('Demo', '12+34'), ('Demo', '123A4'),
+      ]) {
+        await tester.enterText(name, n);
+        await tester.enterText(phone, p);
+        await search(tester, lang);
+        expect(find.text(domesticText(lang, 'INVALID_CONTACT_SEARCH')), findsOneWidget);
+      }
+      expect(calls, isEmpty);
+    });
+  });
+
   testWidgets('filters contain only DB batches and cascade without submitting a search', (tester) async {
     const batches = [
       ShipmentBatchOption(route: 'sea', year: 2026, voyage: '02'),
