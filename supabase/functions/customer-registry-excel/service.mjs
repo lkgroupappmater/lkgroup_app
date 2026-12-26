@@ -138,6 +138,14 @@ export async function serveExcel(req, { url, secret, send = fetch, now = Date.no
     if (review.rows.length) {
       try {
         const checked = await rpc('preview', { p_rows: review.rows });
+        // Bind each affected shipment group to the same signed preview as its ID.
+        // Re-reading under the SQL locks rejects stale invoice/link changes.
+        const survivors = new Map(checked.rows.map((r) => [r.customer_no, r]));
+        for (const item of review.rows) {
+          if (item.id !== item.target_id) continue;
+          const affected = survivors.get(item.customer_no)?.recovered;
+          if (affected?.length) item.recovered = affected;
+        }
         changes = review.summarize(checked.rows);
       } catch (e) {
         const match = dbErrors.exec(e.message);

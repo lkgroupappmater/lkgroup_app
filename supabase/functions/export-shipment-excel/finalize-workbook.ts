@@ -11,7 +11,12 @@ export function finalizeWorkbook(files:Record<string,Uint8Array>){
  const discount=applyDiscountMatching(files);
  const integrity={...validateWorkbookFormulas(files),discount_identity:discount,freight_minimum_version:FREIGHT_MINIMUM_VERSION,freight_minimum_changed:prepared.freightMinimumChanged};
  const macro=upgradeStatementMacros(files);
+ // Audit the installed entry point without returning contacts or module text.
+ const customerSuggestions={
+  vba:!!macro.workbook_events?.some((e:{source:string})=>e.source.includes('LK_CUSTOMER_SUGGESTIONS_V1')),
+  lists:new TextDecoder().decode(files['xl/workbook.xml']).includes('LK_CUSTOMER_CHOICES_V1')
+ };
  const compact=compactWorkbook(files);
  const templateStyles={...finishTemplateStyleGuard(files),capture_stage:prepared.captureStage};
- return {...integrity,base_compaction:{...compact,bulk_indexed:macro.present||false,save_refresh_optimized:macro.save_refresh_optimized||false},template_styles:templateStyles,calculation_chain_reset:prepared.calculationChain,package_integrity:validateWorkbookPackage(files)};
+ return {...integrity,customer_suggestions:customerSuggestions,base_compaction:{...compact,bulk_indexed:macro.present||false,save_refresh_optimized:macro.save_refresh_optimized||false},template_styles:templateStyles,calculation_chain_reset:prepared.calculationChain,package_integrity:validateWorkbookPackage(files)};
 }

@@ -2,10 +2,13 @@
 export const code = (n) => 'LK ' + String(n).padStart(4, '0');
 const cleanName = (v) => v.normalize('NFC').replace(/\s/g, '').toLowerCase();
 const cleanPhone = (v) => v.replace(/\D/g, '').replace(/^(?:00)?(?:856(?=\d{8,10}$)|82(?=\d{8,11}$))/, '0');
+// Unknown is a shipment label, never evidence that two recipients are the same.
+const marked = (v) => /수취인\s*불명/.test(v);
+const forMatch = (v) => v.replace(/^\s*(?:히\s*)?수취인\s*불명(?:\s*\/\s*|$)/, '');
 const tokens = (v, phone) => [
   ...new Set(
-    String(v || '').split(phone ? /[/,;\r\n]/ : '/')
-      .map(phone ? cleanPhone : cleanName).filter((x) => x && (!phone || x.length >= 7)),
+    (phone ? String(v || '') : forMatch(String(v || ''))).split(phone ? /[/,;\r\n]/ : '/')
+      .map(phone ? cleanPhone : cleanName).filter((x) => x && (phone ? x.length >= 7 : !marked(x) && !/[?*＊？]/.test(x))),
   ),
 ];
 
@@ -22,7 +25,16 @@ export function candidates(rows) {
     for (const n of tokens(r.c.name, false)) add('n' + n, r);
     for (const p of tokens(r.c.phone, true)) add('p' + p, r);
   }
-  const reasons = ['이름 일치', '연락처 일치', '유사 이름', '유사 번호'];
+  const reasons = ['이름 일치', '연락처 일치', '유사 이름', '유사 번호', '번호 1~2자리 누락 의심'];
+  // Only compare individual phone tokens within an exact name bucket.
+  // A subsequence catches two non-adjacent omissions without guessing a new contact.
+  function dropped(a, b) {
+    if (a.length > b.length) [a, b] = [b, a];
+    if (a.length < 6 || b.length < 8 || b.length > 15 || a.length === b.length || b.length - a.length > 2) return false;
+    let i = 0;
+    for (const digit of b) if (digit === a[i]) i++;
+    return i === a.length;
+  }
   function link(r, other, reason) {
     if (r === other) return;
     const no = other.c.customer_no;
@@ -40,12 +52,23 @@ export function candidates(rows) {
       }
     }
   }
+  const phones = new Map(work.map((r) => [r.c.customer_no, [...new Set(
+    String(r.c.phone || '').split(/[/,;|\r\n]/).filter(x => !/[?*＊？]/.test(x)).map(cleanPhone)
+  )]]));
+  for (const r of work) {
+    const saved = phones.get(r.c.customer_no);
+    for (const [no, flags] of r.related) {
+      if (!flags.has(0) || flags.has(1)) continue;
+      if (saved.some(a => phones.get(no).some(b => dropped(a,b)))) flags.add(4);
+    }
+  }
   // A single differing character in complete registered fields matches the review screen.
   // Index deletions to avoid comparing every customer with every other customer.
   for (const phone of [false, true]) {
     const seen = new Map();
     for (const r of work) {
-      const v = phone ? cleanPhone(String(r.c.phone || '')) : cleanName(r.c.name);
+      const v = phone ? cleanPhone(String(r.c.phone || '')) : cleanName(forMatch(r.c.name));
+      if (!phone && /[?*＊？]/.test(v)) continue;
       if (v.length < (phone ? 8 : 2) || v.length > 160) continue;
       const keys = new Set([v]);
       for (let i = 0; i < v.length; i++) keys.add(v.slice(0, i) + v.slice(i + 1));
@@ -75,6 +98,7 @@ export function candidates(rows) {
     const flags = new Set([...related.values()].flatMap((s) => [...s]));
     const notes = [...flags].sort().map((i) => reasons[i]);
     if (c.customer_no <= 2) notes.unshift('고정 ID · 통합 금지');
+    if (marked(c.name)) notes.unshift('수취인 불명 이력');
     if (c.protected) notes.unshift('지불처 구분 주의');
     if (!cleanPhone(c.phone || '')) notes.push('번호 없음');
     if (c.mismatches) notes.push('연결 정보 불일치');
@@ -121,7 +145,7 @@ const messages = {
     'ມີແຖວ ID ລູກຄ້າຊ້ຳໃນໄຟລ໌.',
   ],
   TARGET: [
-    '대표 ID가 없거나 자기 자신입니다. 대표 행도 파일에 포함하세요.',
+    '통합할 두 행과 대표 ID를 확인하세요. 같은 G열 값은 대표 행과 통합할 행에 함께 입력할 수 있습니다.',
     'Missing or self target. Keep the destination row in this file.',
     'ລະບຸ ID ຫຼັກອື່ນທີ່ມີໃນໄຟລ໌.',
   ],
@@ -136,7 +160,7 @@ const messages = {
     'ຫ້າມລວມ LK 0001 ແລະ 0002.',
   ],
   UNKNOWN_CUSTOMER_NAME: [
-    '수취인 불명은 등록할 수 없습니다.',
+    '이름은 실제 이름으로 수정하세요. 불명 이력 통합 시에는 E·F열을 비우고 G열에서 대표 ID를 선택하세요.',
     'An unidentified recipient cannot be registered.',
     'ບໍ່ສາມາດລົງທະບຽນຜູ້ຮັບບໍ່ຮູ້ຊື່.',
   ],
@@ -235,7 +259,7 @@ export function plan(lines, snapshot, lang) {
       error('INVALID_CUSTOMER_ID', r);
       continue;
     }
-    if (/수취인\s*불명/.test(r.name)) {
+    if (r.edit && marked(r.name)) {
       error('UNKNOWN_CUSTOMER_NAME', r);
       continue;
     }
@@ -252,8 +276,15 @@ export function plan(lines, snapshot, lang) {
     }
     pending.push(r);
   }
-  const selected = new Set();
+  // Filling G down over the entire group is equivalent to leaving the survivor blank.
+  // Only collapse a self reference if another row actually points to that ID.
+  const destinations = new Set(pending.filter(r => r.to !== null && r.to !== r.c.customer_no).map(r => r.to));
   for (const r of pending) {
+    if (r.to === r.c.customer_no && destinations.has(r.to) && !r.edit) r.to = null;
+  }
+  const selected = new Set();
+  const requested = pending.filter(r => r.edit || r.to !== null);
+  for (const r of requested) {
     const target = r.to === null ? r : seen.get(r.to);
     if (!target || r.to === r.c.customer_no) {
       error('TARGET', r);
@@ -292,7 +323,7 @@ export function plan(lines, snapshot, lang) {
   })).sort((a, b) => a.customer_no - b.customer_no);
   function summarize(finalRows) {
     const after = new Map(finalRows.map((c) => [c.customer_no, c]));
-    return pending.map(({ row, c, to }) => {
+    return requested.map(({ row, c, to }) => {
       const dst = byNo.get(to), final = after.get(to ?? c.customer_no);
       if (!final) throw Error('SERVER');
       return {
@@ -308,6 +339,7 @@ export function plan(lines, snapshot, lang) {
         target_phone: dst?.phone || '',
         shipments: c.shipments,
         members: c.members,
+        ...(dst && final.recovered?.length ? { recovered: final.recovered } : {}),
       };
     });
   }

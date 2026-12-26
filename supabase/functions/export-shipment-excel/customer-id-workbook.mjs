@@ -1,6 +1,8 @@
+import {attachCustomerChoices} from './customer-validation.mjs';
 import {isCombinedDeliverySheet} from './base-rule-sections.mjs';
 import {deliverySheetIndex} from './shared-delivery-layout.mjs';
 import {discountPhoneTokens} from './discount-matching.mjs';
+import {uncertain} from './receipt-order.mjs';
 import {inlineRichTextStrings,preserveCellText} from './cell-text-format.mjs';
 import {planDeliveryBlocks, deliveryNumber} from './shared-delivery-blocks.mjs';
 // Targeted OOXML extension. Existing VBA, drawings, pricing and discount formulas
@@ -9,7 +11,7 @@ import {planDeliveryBlocks, deliveryNumber} from './shared-delivery-blocks.mjs';
 import {unknownPrefixZone,unknownZoneCondition} from './unknown-zone.mjs';
 import {rewriteWorksheetRows,worksheetIdentityRange} from './worksheet-rows.mjs';
 import {captureSharedFormulaMasters,restoreSharedFormulaMasters,recoverDeliverySelectorMasters} from './workbook-integrity.mjs';
-export const ID_WORKBOOK_VERSION='2026-12-23.discount-titles-v22';
+export const ID_WORKBOOK_VERSION='2026-12-26.customer-suggestions-v23';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const xml=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 const unxml=v=>String(v??'').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&apos;',"'").replaceAll('&amp;','&');
@@ -65,7 +67,7 @@ function hideColumns(text,start,end){
  const replacement='<cols>'+pieces.sort((a,b)=>a.lo-b.lo).map(x=>x.xml).join('')+'</cols>';return cols?text.replace(/<cols>[\s\S]*?<\/cols>/,replacement):text.replace('<sheetData>',replacement+'<sheetData>');
 }
 function put(row,ref,value){const re=new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*?(?:\\/>|>[\\s\\S]*?<\\/c>)`);const found=row.match(re);const replacement=cell(ref,value,found?.[0].match(/\bs="(\d+)"/)?.[1]??'');return found?row.replace(re,()=>replacement):row.replace('</row>',replacement+'</row>');}
-function newSheet(files,name,rows,{widths=[],inputColumns=[],hiddenColumns=[]}={}){
+function newSheet(files,name,rows,{widths=[],inputColumns=[],hiddenColumns=[],filterRef}={}){
  let path=sheetPath(files,name),wb=txt(files['xl/workbook.xml']),rels=txt(files['xl/_rels/workbook.xml.rels']),types=txt(files['[Content_Types].xml']);
  if(!path){let id=1;while(files[`xl/worksheets/sheet${id}.xml`])id++;path=`xl/worksheets/sheet${id}.xml`;const relId=`rIdCustomer${id}`;
   const sheetId=1+Math.max(0,...[...wb.matchAll(/\bsheetId="(\d+)"/g)].map(m=>Number(m[1])));
@@ -75,14 +77,61 @@ function newSheet(files,name,rows,{widths=[],inputColumns=[],hiddenColumns=[]}={
   files['xl/workbook.xml']=bytes(wb);files['xl/_rels/workbook.xml.rels']=bytes(rels);files['[Content_Types].xml']=bytes(types);
  }
  const last=Math.max(6,rows.length),columns=Math.max(...rows.map(r=>r.length));
+ filterRef??=`A5:${col(columns-1)}${last}`;
  const firstVisible=Array.from({length:columns},(_,i)=>i).find(i=>!hiddenColumns.includes(i+1))??0;
  const lastVisible=Array.from({length:columns},(_,i)=>i).filter(i=>!hiddenColumns.includes(i+1)).at(-1)??columns-1;
  const source=sheetPath(files,'고객 리스트');const original=source?txt(files[source]):'';
  const headerStyle=original.match(/<c\b[^>]*r="A3"[^>]*\bs="(\d+)"/)?.[1]??'0';
  const bodyStyle=original.match(/<c\b[^>]*r="B4"[^>]*\bs="(\d+)"/)?.[1]??'0';
  const validations=inputColumns.map(({column,values})=>`<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="선택 확인" error="목록에서 선택하세요." sqref="${column}6:${column}${last}"><formula1>${xml('"'+values.join(',')+'"')}</formula1></dataValidation>`).join('');
- files[path]=bytes(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${col(columns-1)}${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="22"/><cols>${Array.from({length:columns},(_,i)=>`<col min="${i+1}" max="${i+1}" width="${widths[i]??24}" customWidth="1"${hiddenColumns.includes(i+1)?' hidden="1"':''}/>`).join('')}</cols><sheetData>${rows.map((r,i)=>`<row r="${i+1}"${i<4?' ht="30" customHeight="1"':''}>${r.map((v,j)=>cell(col(j+(i<4?firstVisible:0))+(i+1),v,i<5?headerStyle:bodyStyle)).join('')}</row>`).join('')}</sheetData><autoFilter ref="A5:${col(columns-1)}${last}"/><mergeCells count="4">${[1,2,3,4].map(r=>`<mergeCell ref="${col(firstVisible)}${r}:${col(lastVisible)}${r}"/>`).join('')}</mergeCells>${validations?`<dataValidations count="${inputColumns.length}">${validations}</dataValidations>`:''}</worksheet>`);
+ files[path]=bytes(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${col(columns-1)}${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="22"/><cols>${Array.from({length:columns},(_,i)=>`<col min="${i+1}" max="${i+1}" width="${widths[i]??24}" customWidth="1"${hiddenColumns.includes(i+1)?' hidden="1"':''}/>`).join('')}</cols><sheetData>${rows.map((r,i)=>`<row r="${i+1}"${i<4?' ht="30" customHeight="1"':''}>${r.map((v,j)=>cell(col(j+(i<4?firstVisible:0))+(i+1),v,i<5?headerStyle:bodyStyle)).join('')}</row>`).join('')}</sheetData><autoFilter ref="${filterRef}"/><mergeCells count="4">${[1,2,3,4].map(r=>`<mergeCell ref="${col(firstVisible)}${r}:${col(lastVisible)}${r}"/>`).join('')}</mergeCells>${validations?`<dataValidations count="${inputColumns.length}">${validations}</dataValidations>`:''}</worksheet>`);
  return path;
+}
+// Only registry contacts are selectable. Aliases and shipment strings belong
+// to the exact-match table, never to the suggested corrections.
+function customerIdSheet(files,ids,customers=[]){
+ const contacts=new Map(),owner=new Map(),guarded=new Set();
+ for(const c of customers){
+  const no=Number(c.customer_no),name=String(c.name??'').trim(),key=nameKey(name.normalize('NFKC'));
+  if(!Number.isSafeInteger(no)||no<1||c.merged_into||c.active===false)continue;
+  if(!/\p{L}/u.test(key)||uncertain(key)||/수취인불명|기호포함이름/.test(key)||specialName(key+'/')||/^(미상|불명|미등록|미정|없음|고객명|고객이름|신규고객|xx+|none|null)$/.test(key))continue;
+  if(c.protected===true)guarded.add(no);
+  for(const token of String(c.phone??'').normalize('NFKC').split(/[/,;|\r\n]+/)){
+   const display=token.trim().replace(/\s+/g,' ');
+   if(!/^\+?[\d(][\d ().-]*$/.test(display))continue;
+   const phone=phoneKey(display);
+   if(!/^\d{8,15}$/.test(phone)||/^(\d)\1+$/.test(phone)||(/^0[12]0/.test(phone)&&phone.length!==11))continue;
+   if(owner.has(phone)&&owner.get(phone)!==no){
+    guarded.add(owner.get(phone));
+    guarded.add(no);
+   }else owner.set(phone,no);
+   const id=no+'|'+phone;
+   if(!contacts.has(id))contacts.set(id,[name,display,no]);
+  }
+ }
+ // Copy rows so the independent G:J list cannot change formula bounds in
+ // A:E. Sparse rows beyond the original filter produce only hidden cells.
+ const rows=ids.map(row=>row.slice());
+ const passive=!files['xl/vbaProject.bin'];
+ const nameOwners=new Map(),allPhones=new Map();
+ if(passive)for(const [name,display,no] of contacts.values()){
+  const base=nameKey(name);
+  if(nameOwners.has(base)&&nameOwners.get(base)!==no){
+   guarded.add(nameOwners.get(base));guarded.add(no);
+  }else nameOwners.set(base,no);
+  if(!allPhones.has(no))allPhones.set(no,[]);
+  allPhones.get(no).push(display);
+ }
+ rows[4][6]='등록 이름';rows[4].push('등록 연락처','고객 번호','보호');
+ if(passive)rows[4].push('이름 키','번호 키','등록 번호 목록');
+ let i=5;
+ for(const [name,phone,no] of contacts.values()){
+  const row=rows[i++]??=[];
+  row[6]=name;row.push(phone,no,guarded.has(no)?'1':'0');
+  if(passive)row.push(nameKey(name),'p'+phoneKey(phone),allPhones.get(no).join(' / '));
+ }
+ newSheet(files,'고객 ID',rows,{widths:[48,32,28,15,18],hiddenColumns:[1,6,7,8,9,10,...(passive?[11,12,13]:[])],filterRef:`A5:E${Math.max(6,ids.length)}`});
+ return passive?i:0;
 }
 // Optional evidence for review only. Splitting before normalization preserves
 // line breaks. Compare a numbered variant only with the unsuffixed name.
@@ -232,15 +281,41 @@ export function provisionalCustomerRows(source,last,idLast,numbers,{spot=false}=
   rows.push([formula(`IF(AND(${id}=0,${n}<>"",${known}=0,NOT(${uncertain})),${n}&"|"&${p},"")`),formula(`IF(A${r}="","",${q}!E${r})`),formula(`IF(A${r}="","",${q}!F${r}&"")`),formula(`IF(A${r}="",0,IF(COUNTIF($A$6:A${r},A${r})=1,MAX($D$5:D${r-1})+1,0))`,0),formula(`IF(A${r}="","",IFERROR(IF(INDEX($H$6:$H$${last},INDEX($D$6:$D$${last},MATCH(A${r},$A$6:$A$${last},0)))>0,INDEX($H$6:$H$${last},INDEX($D$6:$D$${last},MATCH(A${r},$A$6:$A$${last},0))),"번호 확인 필요"),"번호 확인 필요"))`),formula(`IF(ISNUMBER(E${r}),"LK "&TEXT(E${r},"0000")&" (임시)","")`),formula(`IF(A${r}="","",IF(ISNUMBER(E${r}),"업로드 후 DB 확정","빈 번호 확인 필요"))`),available[r-6]??'']);
  }return rows;
 }
-function addProvisionalSheet(files,tables,source,last,spot=false){
- newSheet(files,'신규 고객 ID',provisionalCustomerRows(source,last,tables.ids.length,tables.unusedNumbers,{spot}),{widths:[40,32,28,14,14,24,28,18],hiddenColumns:[1,4,5,8]});
+// XLSX cannot run a SheetChange event. These bounded lookups remain available
+// on the existing provisional ID sheet even when a paste removes validation.
+function addProvisionalSheet(files,tables,source,last,spot=false,lookupLast=0,mappings=[]){
+ const rows=provisionalCustomerRows(source,last,tables.ids.length,tables.unusedNumbers,{spot});
+ const widths=[40,32,28,14,14,24,28,18],hiddenColumns=[1,4,5,8];
+ if(lookupLast>=6){
+  const q="'"+source.replaceAll("'","''")+"'!";
+  const ids=c=>`'고객 ID'!$${c}$6:$${c}$${lookupLast}`;
+  rows[4].push('추천 이름','추천 연락처','확인 사항','전화 행','이름 행');
+  widths.push(32,36,44,12,12);
+  hiddenColumns.push(12,13);
+  for(let r=6;r<=last;r++){
+   const n=q+'BA'+r,p=q+'BB'+r,active=`AND(${q}BC${r}=0,${n}<>"",${n}<>"고객이름",ISERROR(FIND("?",${n})),ISERROR(FIND("*",${n})))`;
+   const l='L'+r,m='M'+r;
+   const blocked=`OR(IF(${l},INDEX(${ids('J')},${l})="1",FALSE),IF(${m},INDEX(${ids('J')},${m})="1",FALSE))`;
+   const prefix=`IF(${q}BD${r}=1,LEFT(${q}E${r},FIND("/",${q}E${r}))&" ","")`;
+   rows[r-1].push(
+    formula(`IF(OR(${l}=0,K${r}="",K${r}="지불처·동명이인 확인"),"",${prefix}&INDEX(${ids('G')},${l}))`),
+    formula(`IF(OR(${m}=0,K${r}="",K${r}="지불처·동명이인 확인"),"",INDEX(${ids('M')},${m}))`),
+    formula(`IF(${l}+${m}=0,"",IF(${blocked},"지불처·동명이인 확인",IF(AND(${l}>0,${m}>0),IF(INDEX(${ids('I')},${l})=INDEX(${ids('I')},${m}),"","지불처·동명이인 확인"),IF(${l},"연락처 일치 · 이름 확인","이름 일치 · 누락 또는 다른 번호 확인"))))`),
+    formula(`IF(AND(${active},LEN(${p})>=9),IFERROR(MATCH(${p},${ids('L')},0),0),0)`,0),
+    formula(`IF(${active},IFERROR(MATCH(SUBSTITUTE(${n},"~","~~"),${ids('K')},0),0),0)`,0)
+   );
+  }
+ }
+ newSheet(files,'신규 고객 ID',rows,{widths,hiddenColumns});
+ if(lookupLast>=6)attachCustomerChoices(files,mappings,last);
 }
 const provisionalNumber=r=>`IFERROR(IF(ISNUMBER('신규 고객 ID'!E${r}),'신규 고객 ID'!E${r},0),0)`;
 const provisionalStatement=(r,prefix)=>`"${prefix} "&IF(BD${r}=1,"9"&TEXT(BK${r},"000"),TEXT(BK${r},"0000"))&" (임시)"`;
 
 // Spot templates keep their original price/weight calculations and print area.
 // Only the existing statement-number cell links to the shared ID controls.
-function connectSpotStatements(files,tables,strings,prefix,legacy=false){
+function connectSpotStatements(files,tables,strings,prefix,legacy=false,lookupLast=0){
+ const mappings=[];
  const names=[...txt(files['xl/workbook.xml']).matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map(m=>unxml(m[1]));
  const rows=[['명세서 고객 ID 연결'],['각 원본 명세서의 고객명(L2)과 연락처(L4)를 입력하면 고객 ID와 번호가 계산됩니다.'],['수동 번호·잠금은 명세서 번호 관리 시트에서 설정하세요. 신규 고객은 임시 ID를 쓰고 업로드 후 정식 ID로 확정됩니다.'],['오프라인은 다운로드 당시 고객 정보를 사용합니다. 최신 DB 반영은 업로드·승인 후 다시 다운로드하세요.'],['명세서 시트','고객 고유 ID','자동 번호','적용 번호','고객명','연락처','확인 사항']];
  const ids=new Map(tables.ids.slice(5).map(r=>[r[0],r[3]])),controls=new Map(tables.controls.slice(5).map(r=>[r[0],r[7].value]));
@@ -248,6 +323,7 @@ function connectSpotStatements(files,tables,strings,prefix,legacy=false){
   const path=sheetPath(files,name);if(!path)continue;let source=txt(files[path]);
   const values=new Map([...source.matchAll(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g)].map(m=>[m[0].match(/\br="([A-Z]+\d+)"/)?.[1],cellValue(m[0],strings)]));
   if(!/번호/.test(values.get('L1')||'')||!values.has('M1')||!values.has('L2')||!values.has('L4')||!/고객/.test(values.get('I2')||''))continue;
+  mappings.push({path,nameRef:'L2',phoneRef:'L4',row:rows.length+1});
   const r=rows.length+1,quoted="'"+name.replaceAll("'","''")+"'",n=values.get('L2')||'',p=values.get('L4')||'',id=ids.get(matchKey(n,p))||0,special=specialName(n),current=values.get('M1')||'',applied=id?controls.get(identityKey(id,special))||current:current;
   const f=identityCargoFormulas(r,r,tables.ids.length,tables.controls.length,tables.delivery.length,prefix),row=Array(61).fill('');
   const data={BK:formula(provisionalNumber(r),0),A:name,B:formula(`IF(BC${r}>0,"LK "&TEXT(BC${r},"0000"),IF(BK${r}>0,"LK "&TEXT(BK${r},"0000")&" (임시)",""))`,id?customerCode(id):''),C:formula(`IF(BC${r}>0,IFERROR(VLOOKUP("ID|"&BC${r}&"|"&BD${r},'명세서 번호 관리'!$A$6:$H$${tables.controls.length},4,FALSE),""),"")`,id?statementCode(prefix,id,special):''),D:formula(`IF(BC${r}>0,IFERROR(VLOOKUP("ID|"&BC${r}&"|"&BD${r},'명세서 번호 관리'!$A$6:$H$${tables.controls.length},8,FALSE),"ID 확인 필요"),${legacy?JSON.stringify(current):`IF(BK${r}>0,${provisionalStatement(r,prefix)},"ID 확인 필요")`})`,id?applied:'ID 확인 필요'),E:formula(`${quoted}!L2`,n),F:formula(`${quoted}!L4&""`,p),G:formula(`IF(BC${r}>0,"",IF(OR(E${r}="",SUBSTITUTE(E${r}," ","")="고객이름"),"고객명·연락처 입력","고객 ID 확인 필요"))`,id?'':'고객명·연락처 입력'),BA:formula(f.BA,nameKey(baseName(n))),BB:formula(f.BB,'p'+phoneKey(p)),BC:formula(f.BC,id),BD:formula(f.BD,special?1:0),BI:formula(f.BI,'p'+String(p).replace(/\D/g,''))};
@@ -255,7 +331,7 @@ function connectSpotStatements(files,tables,strings,prefix,legacy=false){
   source=source.replace(/<row\b[^>]*\br="1"[^>]*>[\s\S]*?<\/row>/,row=>put(row,'M1',formula(`IF(OR('명세서 고객 ID 연결'!BC${r}>0,'명세서 고객 ID 연결'!BK${r}>0),'명세서 고객 ID 연결'!D${r},IF(OR(L2="",SUBSTITUTE(L2," ","")="고객이름"),${JSON.stringify(current)},"ID 확인 필요"))`,id?applied:(!n||n.replace(/\s/g,'')==='고객이름'?current:'ID 확인 필요'))));
   files[path]=bytes(source);
  }
- if(rows.length>5){newSheet(files,'명세서 고객 ID 연결',rows,{widths:[28,24,20,24,30,28,28],hiddenColumns:Array.from({length:56},(_,i)=>i+8)});addProvisionalSheet(files,tables,'명세서 고객 ID 연결',rows.length,true);}
+ if(rows.length>5){newSheet(files,'명세서 고객 ID 연결',rows,{widths:[28,24,20,24,30,28,28],hiddenColumns:Array.from({length:56},(_,i)=>i+8)});addProvisionalSheet(files,tables,'명세서 고객 ID 연결',rows.length,true,lookupLast,mappings);}
  return rows.length-5;
 }
 
@@ -530,16 +606,16 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
  const {hasRanking,last}=worksheetIdentityRange(cargoData);
  const tables=makeIdentityTables(context,{prefix,shipments,deliveryRefs,deliveryRefFormulas,cargoLast:last,cargo:!!cargoPath});
  const legacy=context.numberingMode==='legacy';
- newSheet(files,'고객 ID',tables.ids,{widths:[48,32,28,15,18],hiddenColumns:[1]});
+ const lookupLast=customerIdSheet(files,tables.ids,context.customers);
  newSheet(files,'명세서 번호 관리',tables.controls,{widths:[22,18,34,20,20,14,20,20,14,22],hiddenColumns:[1,11,12,13,15],inputColumns:[{column:'F',values:['자동','잠금']}]});
  newSheet(files,'배송 매칭 확인',tables.delivery,{widths:[45,18,18,18,70,20,30,26,20,16,14,28,28,24,16,18,50,35],hiddenColumns:[1,2,3,9,10,11,12,13,14,15,16,17,18,19]});
- if(!cargoPath||last<=6){const spotCount=connectSpotStatements(files,tables,strings,prefix,legacy);return {tables,combinedInputs,applied:spotCount>0,spotCount,version:ID_WORKBOOK_VERSION};}
- addProvisionalSheet(files,tables,'물품 입고 내역',last);
+ if(!cargoPath||last<=6){const spotCount=connectSpotStatements(files,tables,strings,prefix,legacy,lookupLast);return {tables,combinedInputs,applied:spotCount>0,spotCount,version:ID_WORKBOOK_VERSION};}
+ addProvisionalSheet(files,tables,'물품 입고 내역',last,false,lookupLast,[{path:cargoPath,nameRef:'E6:E'+last,phoneRef:'F6:F'+last,row:null}]);
  const idByKey=new Map(tables.ids.slice(5).map(r=>[r[0],r[3]]));
  const controlByKey=new Map(tables.controls.slice(5).map(r=>[r[0],r[7].value]));
  const deliveryByKey=new Map(tables.delivery.slice(5).map(r=>[r[0],r]));
  const summaries=new Map(),recoveryByReceipt=new Map(tables.controls.slice(5).map(r=>[r[7].value,Number(r[13])||0]));
- files[cargoPath]=rewriteWorksheetRows(cargoData,(row,n)=>{
+ files[cargoPath]=rewriteWorksheetRows(files[cargoPath],(row,n)=>{
   const r=Number(n);if(r<6||r>last)return row;
   const cells=parsedCells(row),get=c=>cellValue(cells.get(c)??'',strings);
   const name=get('E'),phone=get('F'),key=matchKey(name,phone),id=idByKey.get(key)||0,special=specialName(name),control=legacy?(get('N')?'LEGACY|'+get('N'):''):id?identityKey(id,special):get('AC')==='1'?'UNKNOWN':'',receipt=legacy?get('N'):control?controlByKey.get(control):name||phone?get('N')||'ID 확인 필요':'',delivery=deliveryByKey.get(key);
