@@ -137,7 +137,11 @@ export function workbook(snapshot, now = new Date()) {
     ],
     [
       '3   통합',
-      '사라질 ID 행의 주황색 G열에서 가장 작은 대표 ID를 선택하세요. 대표 행은 비워 두세요. 예를 들어 LK 0040을 LK 0031에 합치려면 0040 행의 G열에 LK 0031을 입력합니다.',
+      '통합할 행의 G열에서 그룹의 가장 작은 고객 ID를 선택하세요. 대표 행은 비워 두거나 같은 ID를 넣어도 됩니다. 예를 들어 두 행 모두 LK 0031을 선택해도 됩니다.',
+    ],
+    [
+      '수취인 불명 이력',
+      '일반과 불명 이력 모두 G열에서 통합합니다. 예를 들어 LK 0031은 일반 0031, 불명 이력 9031로 구분합니다. ID 도입 전 항차의 기존 명세서 번호는 유지합니다. 과거 영수 번호와 화물 원문은 연결 이력에서 확인하세요.',
     ],
     [
       '통합 전 확인',
@@ -161,9 +165,9 @@ export function workbook(snapshot, now = new Date()) {
     ],
     [
       'English',
-      'Edit only E (new name), F (new phone, / for multiple) or G (lower surviving ID on each retiring row). Blank keeps the existing value. Review links and payers before confirming.',
+      'Edit only E (new name), F (new phone, / for multiple) or G (lowest ID on retiring rows or all rows). Recovered shipments keep a 9 prefix. Review links and payers before confirming.',
     ],
-    ['ລາວ', 'ແກ້ໄຂ E ຊື່ໃໝ່ ຫຼື F ເບີໃໝ່ (ແຍກດ້ວຍ /). ໃສ່ ID ຫຼັກທີ່ນ້ອຍກວ່າໃນ G ຂອງແຖວທີ່ຕ້ອງການລວມ. ກວດຄືນຜູ້ຈ່າຍກ່ອນຢືນຢັນ.'],
+    ['ລາວ', 'ແກ້ໄຂ E ຊື່ໃໝ່ ຫຼື F ເບີໃໝ່ (ແຍກດ້ວຍ /). ໃສ່ ID ຫຼັກທີ່ນ້ອຍກວ່າໃນ G ຂອງທຸກແຖວທີ່ຕ້ອງການລວມ. ກວດຄືນຜູ້ຈ່າຍກ່ອນຢືນຢັນ.'],
   ];
   const sheets = [
     [
@@ -218,8 +222,8 @@ export function workbook(snapshot, now = new Date()) {
     ],
     [
       '연결 이력',
-      [16, 15, 50, 30, 30, 14],
-      ['현재 고객 ID', '구분', '연결 내역', '등록 이름', '등록 연락처', '불일치'],
+      [16, 15, 50, 30, 30, 14, 19, 21],
+      ['현재 고객 ID', '구분', '연결 내역', '등록 이름', '등록 연락처', '불일치', '항차 고객 코드', '수취인 이력'],
       snapshot.sources.map(
         (s) => [
           code(s.customer_no),
@@ -228,6 +232,8 @@ export function workbook(snapshot, now = new Date()) {
           s.name,
           s.phone,
           s.mismatch ? '확인 필요' : '',
+          s.kind === 'shipment' ? s.cargo_code || '' : '',
+          s.was_unknown ? '수취인 불명 이력' : '',
         ],
       ),
     ],

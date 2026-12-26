@@ -1,3 +1,4 @@
+import {bindCustomerSuggestions} from './customer-suggestions.mjs';
 import {preserveTemplateHeaderFonts} from './template-header-macros.mjs';
 import {optimizeStatementBatch} from './statement-batch.mjs';
 // MS-CFB / MS-OVBA edits preserve issued numbers, formulas and row-fit procedures.
@@ -202,6 +203,8 @@ export function upgradeStatementMacros(files){
   if(e.name==='ThisWorkbook'){
    const fast=optimizeStatementSave(src,true);
    if(fast){src=fast;e.data=compressVba(src);if(offset){if(offsetRecord<0)throw Error('Missing event module offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
+   const suggestions=bindCustomerSuggestions(src);
+   if(suggestions){src=suggestions;e.data=compressVba(src);if(offset){if(offsetRecord<0)throw Error('Missing customer event offset');put32(dir,offsetRecord,0);dirChanged=true;}changed++;}
    saveEvents=indexOfBytes(src,ascii.encode('LK_SAVE_EVENTS_V1'))>=0;
   }
   if(/Workbook_(SheetActivate|SheetChange|Open)/.test(new TextDecoder().decode(src)))eventSources.push({module:e.name,source:new TextDecoder('euc-kr').decode(src)});
