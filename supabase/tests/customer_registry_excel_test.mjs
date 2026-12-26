@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'npm:fflate@0.8.2';
+import { SaxesParser } from 'npm:saxes@6.0.0';
 import { serveExcel } from '../functions/customer-registry-excel/service.mjs';
 import { workbook } from '../functions/customer-registry-excel/workbook.mjs';
 import { readWorkbook } from '../functions/customer-registry-excel/reader.mjs';
@@ -37,6 +38,39 @@ const edit = (s, ref, body, type = 'inlineStr') =>
   );
 const b64 = (b) => btoa(Array.from(b, (v) => String.fromCharCode(v)).join(''));
 const changed = patch(xlsx, (s) => edit(s, 'F' + line(7).row, '<is><t>02012345678 / 01023456789</t></is>'));
+Deno.test('Excel package declares its workbook and parts in the correct OPC namespaces', () => {
+  // Cell-only readers can accept an invalid package manifest that Excel rejects.
+  const files = unzipSync(xlsx);
+  const contentTypes = 'http://schemas.openxmlformats.org/package/2006/content-types';
+  const relationships = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const overrides = new Map();
+  for (const [path, root, uri] of [
+    ['[Content_Types].xml', 'Types', contentTypes],
+    ['_rels/.rels', 'Relationships', relationships],
+    ['xl/_rels/workbook.xml.rels', 'Relationships', relationships],
+  ]) {
+    const parser = new SaxesParser({ xmlns: true });
+    let first = true;
+    parser.on('opentag', (tag) => {
+      assert.equal(tag.uri, uri, path);
+      if (first) assert.equal(tag.local, root, path);
+      first = false;
+      if (tag.local === 'Override') {
+        const part = tag.attributes.PartName.value.slice(1);
+        assert.ok(files[part], part);
+        overrides.set(part, tag.attributes.ContentType.value);
+      }
+    });
+    parser.write(strFromU8(files[path])).close();
+  }
+  const prefix = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  assert.equal(overrides.get('xl/workbook.xml'), prefix + 'sheet.main+xml');
+  assert.equal(overrides.get('xl/styles.xml'), prefix + 'styles+xml');
+  for (let i = 1; i <= 4; i++) {
+    assert.equal(overrides.get('xl/worksheets/sheet' + i + '.xml'), prefix + 'worksheet+xml');
+  }
+});
+
 Deno.test('named worksheet, typed cells, country prefixes, identical aliases and no implicit merges', () => {
   const hints = candidates(rows).find((r) => r.customer_no === 7);
   assert.match(hints.remark, /이름 일치/);
