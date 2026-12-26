@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'customer_registry_bulk_editor.dart';
 import 'customer_registry_auto_merge.dart';
+import 'customer_registry_excel.dart';
 import 'customer_shipment_link_screen.dart';
 import '../services/supabase_service.dart';
 import '../core/app_language.dart';
@@ -12,10 +13,11 @@ typedef CustomerRow = Map<String, dynamic>;
 List<CustomerRow> _maps(dynamic value) => (value as List? ?? []).map((v) => CustomerRow.from(v as Map)).toList();
 
 class CustomerRegistryScreen extends StatefulWidget {
-  const CustomerRegistryScreen({super.key, this.language = AppLanguage.korean, this.mismatchesOnly = false, this.callApi});
+  const CustomerRegistryScreen({super.key, this.language = AppLanguage.korean, this.mismatchesOnly = false, this.callApi, this.excelFiles = const RegistryExcelFiles()});
   final AppLanguage language;
   final bool mismatchesOnly;
   final Future<CustomerRow> Function(String, CustomerRow)? callApi;
+  final RegistryExcelFiles excelFiles;
   @override
   State<CustomerRegistryScreen> createState() => _CustomerRegistryScreenState();
 }
@@ -30,6 +32,7 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
   final Map<String, CustomerRow> _selected = {};
   Future<CustomerRow> _call(String action, CustomerRow body) => widget.callApi?.call(action, body) ?? WaybillIntakeService.call(action, body);
   bool _busy = false, _conflicts = false, _mismatches = false, _more = false, _linkOpen = false;
+  bool _registryLoaded = false;
   int _page = 0, _total = 0;
   String? _message, _owner;
   String t(String k) => intakeText(widget.language, k);
@@ -40,10 +43,10 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
   void dispose() { _search.dispose(); _listScroll.dispose(); super.dispose(); }
   Future<void> _load() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() { _busy = true; _registryLoaded = false; });
     try {
       final r = await _call('customers_list', {'page': _page, 'query': _search.text, 'conflicts_only': _conflicts, 'mismatches_only': _mismatches});
-      if (valid) setState(() { _rows = _maps(r['customers']); _more = r['has_more'] == true; _total = (r['total'] as num).toInt(); _summary = CustomerRow.from(r['summary'] as Map? ?? {}); _message = null; });
+      if (valid) setState(() { _rows = _maps(r['customers']); _more = r['has_more'] == true; _total = (r['total'] as num).toInt(); _summary = CustomerRow.from(r['summary'] as Map? ?? {}); _message = null; _registryLoaded = true; });
     } catch (e) { if (valid) setState(() => _message = t(e is DomesticTrackingException ? e.code : 'error')); }
     finally { if (mounted) setState(() => _busy = false); }
   }
@@ -101,6 +104,32 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _RegistryDetail(id: '${c['id']}', language: widget.language)));
     if (valid) await _load();
   }
+  // Both customers_list and the Excel function independently require an active admin.
+  bool get _canOpenExcel => valid && (_owner != null || widget.callApi != null) &&
+      _registryLoaded && !_busy && !_linkOpen && _bulkRows == null;
+
+  Future<void> _openExcel() async {
+    if (!_canOpenExcel) return;
+    _linkOpen = true;
+    try {
+      final call = widget.callApi;
+      final saved = await Navigator.push<String>(context, MaterialPageRoute(
+        builder: (_) => CustomerRegistryExcel(
+          language: widget.language,
+          files: widget.excelFiles,
+          request: call == null ? null : (body) => call('customer-registry-excel', body),
+        ),
+      ));
+      if (!valid || saved == null) return;
+      _selected.clear();
+      _page = 0;
+      if (_listScroll.hasClients) _listScroll.jumpTo(0);
+      await _load();
+      if (valid) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(saved)));
+    } finally {
+      if (mounted) setState(() => _linkOpen = false);
+    }
+  }
   // customers_list and both shipment RPCs independently require an active admin.
   Future<void> _link(CustomerRow c) async {
     if (_busy || _linkOpen || _bulkRows != null || !valid) return;
@@ -137,6 +166,8 @@ class _CustomerRegistryScreenState extends State<CustomerRegistryScreen> {
       Padding(padding: const EdgeInsets.fromLTRB(10, 8, 6, 4), child: Row(children: [
         Expanded(child: TextField(key: const ValueKey('registry-search'), controller: _search, enabled: !_busy, style: const TextStyle(fontSize: 14), decoration: InputDecoration(isDense: true, border: const OutlineInputBorder(), labelText: 'ID / ${t('receiver')} / ${t('phone')}', suffixIcon: IconButton(onPressed: _busy ? null : () { _search.clear(); _filter(false, false); }, tooltip: t('reset'), icon: const Icon(Icons.close, size: 18))), onSubmitted: (_) { _page = 0; _load(); })),
         IconButton(onPressed: _busy ? null : () { _page = 0; _load(); }, icon: const Icon(Icons.search), tooltip: t('search')),
+        OutlinedButton(key: const ValueKey('registry-excel'), onPressed: _canOpenExcel ? _openExcel : null,
+          child: const Text('Excel')),
       ])),
       if (constraints.maxHeight > 260) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
         ActionChip(visualDensity: VisualDensity.compact, label: Text('${t('total')} ${_summary['customers'] ?? 0}', style: const TextStyle(fontSize: 12)), onPressed: () => _filter(false, false)),
