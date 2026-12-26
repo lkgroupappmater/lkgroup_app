@@ -1,7 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lkgroup_app/core/app_language.dart';
+import 'package:lkgroup_app/screens/excel_customer_review_actions.dart';
+import 'package:lkgroup_app/services/excel_customer_review.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -195,5 +199,98 @@ void main() {
       await expectLater(ExcelImportService.instance.importBytes(workbook(data),fileName:'KR_LA_SEA_2026_V09.xlsx'),throwsFormatException);
     }
     expect(calls,isEmpty);
+  });
+
+  Map<String,dynamic> cargo(String box, {String name='Synthetic A'}) => {
+    'consignee_name': name, 'consignee_phone': '020000012',
+    'box_number': box, 'unloading_zone': 'F', 'receipt_number': 'ZZ 72',
+    'received_at': '2030-02-01',
+  };
+
+  Future<Object?> compare(List<Map<String,String>> contacts, {int number=701}) async => {
+    'groups': [
+      for (final item in contacts.asMap().entries)
+        {
+          'indices': [item.key], ...item.value, 'protected': true,
+          'candidates': [{
+            'customer_no': number, 'name': item.value['name'], 'phone':'02000000123',
+            'reason':'missing_digits', 'protected':true,
+          }],
+        },
+    ],
+  };
+
+  test('customer review waits without writes, rechecks and updates the entire exact pair', () async {
+    final input = [cargo('A'), cargo('B'), cargo('C', name:'Synthetic B')];
+    final original = jsonEncode(input);
+    Future<Object?> inspect(List<Map<String,String>> contacts) {
+      expect(contacts.length, 2);
+      expect(contacts.first, {'name':'Synthetic A', 'phone':'020000012'});
+      return compare(contacts);
+    }
+    final review = (await ExcelCustomerReview.check(input, lookup:inspect))!;
+    expect(review.groups.first.boxes, ['A', 'B']);
+    expect(review.groups.first.guarded, isTrue);
+    expect(jsonEncode(input), original);
+    expect(() => review.approve([]), throwsStateError);
+    expect(() => review.approve(const [
+      ExcelCustomerChoice.existing(700), ExcelCustomerChoice.keep(),
+    ]), throwsStateError);
+    final approval = review.approve(const [
+      ExcelCustomerChoice.existing(701), ExcelCustomerChoice.keep(),
+    ]);
+    final stale = await ExcelCustomerReview.check(input,
+        lookup: (contacts) => compare(contacts, number:702), approved: approval);
+    expect(stale?.groups.first.candidates.first.number, 702);
+    expect(jsonEncode(input), original);
+    expect(await ExcelCustomerReview.check(input, lookup:inspect, approved:approval), isNull);
+    for (final box in input.take(2)) {
+      expect(box, {...cargo(box['box_number'] as String), 'consignee_phone':'02000000123'});
+    }
+    expect(input.last, cargo('C',name:'Synthetic B'));
+    expect(calls, isEmpty);
+  });
+
+  test('manual editing keeps the special prefix and leading zero on reparse', () async {
+    const source = '수취인 불명 / Synthetic A';
+    final review = (await ExcelCustomerReview.check([cargo('D', name:source)], lookup:compare))!;
+    expect(review.groups.single.canEdit((name:'Synthetic A', phone:'01000000001')), isFalse);
+    final approval = review.approve(const [
+      ExcelCustomerChoice.manual((name:source, phone:'01000000001')),
+    ]);
+    final parsedAgain = [cargo('D',name:source)];
+    expect(await ExcelCustomerReview.check(parsedAgain, lookup:compare, approved:approval), isNull);
+    expect(parsedAgain.single, {...cargo('D',name:source), 'consignee_phone':'01000000001'});
+  });
+
+  test('customer comparisons batch at 1000 and malformed responses never pass', () async {
+    final input = List.generate(1001, (i) => cargo('Z$i', name:'Synthetic $i'));
+    final sizes = <int>[];
+    expect(await ExcelCustomerReview.check(input, lookup:(contacts) async {
+      sizes.add(contacts.length);
+      return {'groups':[]};
+    }), isNull);
+    expect(sizes, [1000, 1]);
+    await expectLater(ExcelCustomerReview.check(input, lookup:(_) async => {}),
+        throwsFormatException);
+    final response = await compare([{'name':'Synthetic 0','phone':'020000012'}]) as Map;
+    (response['groups'] as List).first['indices'] = [1000];
+    await expectLater(ExcelCustomerReview.check(input, lookup:(_) async => response),
+        throwsFormatException);
+    expect(calls, isEmpty);
+  });
+
+  testWidgets('a user must choose before continuing the upload', (tester) async {
+    final review = (await ExcelCustomerReview.check([cargo('A')], lookup:compare))!;
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body: ExcelCustomerReviewSheet(
+      fileName:'synthetic.xlsx', review:review, language:AppLanguage.korean,
+    ))));
+    FilledButton action() => tester.widget<FilledButton>(find.widgetWithText(FilledButton,'확인 후 업로드'));
+    expect(action().onPressed, isNull);
+    expect(find.text('번호 1~2자리 누락 의심'), findsOneWidget);
+    await tester.tap(find.textContaining('LK 0701'));
+    await tester.pumpAndSettle();
+    expect(action().onPressed, isNotNull);
+    expect(calls, isEmpty);
   });
 }

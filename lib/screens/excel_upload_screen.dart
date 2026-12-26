@@ -228,7 +228,7 @@ class _ExcelUploadScreenState extends State<ExcelUploadScreen> {
                     : AppColors.textSecondary,
               ),
             ),
-            ExcelBaseReviewActions(job: job),
+            ExcelBaseReviewActions(job: job, language: widget.language),
           ],
         ),
       ),

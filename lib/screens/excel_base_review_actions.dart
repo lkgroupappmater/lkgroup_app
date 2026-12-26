@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_language.dart';
+import 'excel_customer_review_actions.dart';
 import '../services/excel_base_preview.dart';
 import '../services/excel_import_queue_service.dart';
 
 /// Both file management screens share a single approval and error display.
 class ExcelBaseReviewActions extends StatelessWidget {
-  const ExcelBaseReviewActions({super.key, required this.job});
+  const ExcelBaseReviewActions({super.key, required this.job, this.language = AppLanguage.korean});
+
+  final AppLanguage language;
 
   final ExcelImportJob job;
 
@@ -70,6 +74,10 @@ class ExcelBaseReviewActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final customers = job.customerReview;
+    if (customers != null && job.visible && job.status == ExcelImportJobStatus.review) {
+      return ExcelCustomerReviewActions(job: job, review: customers, language: language);
+    }
     final preview = job.preview;
     if (preview == null || job.status == ExcelImportJobStatus.processing ||
         job.status == ExcelImportJobStatus.queued) return const SizedBox.shrink();

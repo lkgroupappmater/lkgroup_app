@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../models/app_user.dart';
 import 'auth_service.dart';
 import 'excel_base_preview.dart';
+import 'excel_customer_review.dart';
 import 'excel_file_metadata.dart';
 import 'excel_import_service.dart';
 import 'global_notice_service.dart';
@@ -39,11 +40,17 @@ class ExcelImportJob {
   final String voyage;
   final _ownerId = AuthService.instance.currentUser?.id;
   ExcelBasePreview? preview;
+  ExcelCustomerReview? customerReview;
+  ExcelCustomerApproval? _customerApproval;
+  final _ownerRole = AuthService.instance.currentUser?.role;
 
   bool get visible {
     final current = AuthService.instance.currentUser;
     return _ownerId == current?.id &&
-        (preview == null || current?.role == UserRole.admin);
+        (preview == null || current?.role == UserRole.admin) &&
+        (customerReview == null ||
+            (current?.role == _ownerRole &&
+                (_ownerRole == UserRole.admin || _ownerRole == UserRole.staff)));
   }
 
   ExcelImportJobStatus status = ExcelImportJobStatus.queued;
@@ -122,6 +129,22 @@ class ExcelImportQueueService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void resolveCustomers(ExcelImportJob job, ExcelCustomerReview review,
+      ExcelCustomerApproval? approval) {
+    if (!job.visible || !_jobs.contains(job) || job.status != ExcelImportJobStatus.review ||
+        job.customerReview != review) return;
+    if (approval == null) {
+      _jobs.remove(job);
+      job.customerReview = null;
+    } else {
+      job._customerApproval = approval;
+      job.status = ExcelImportJobStatus.queued;
+      job.message = '고객 정보 재확인 대기';
+      if (!_draining) unawaited(_drain());
+    }
+    notifyListeners();
+  }
+
   Future<void> _drain() async {
     if (_draining) return;
     _draining = true;
@@ -149,6 +172,7 @@ class ExcelImportQueueService extends ChangeNotifier {
             next.bytes,
             fileName: next.fileName,
             approvedPreview: next.preview,
+            approvedCustomers: next._customerApproval,
             onProgress: (progress, message) {
               next!.progress = progress;
               next.message = '${(progress * 100).round()}% · $message';
@@ -156,6 +180,17 @@ class ExcelImportQueueService extends ChangeNotifier {
             },
           );
           next.progress = 1;
+          next._customerApproval = null;
+          next.customerReview = result.customerReview;
+          if (next.customerReview != null) {
+            next.status = ExcelImportJobStatus.review;
+            next.message = result.message;
+            GlobalNoticeService.instance.show(
+              '${next.routeLabel} · ${next.voyage}항차 · 고객 확인 대기',
+            );
+            notifyListeners();
+            continue;
+          }
           final preview = result.basePreview;
           if (preview != null) {
             next.preview = preview;
@@ -192,6 +227,8 @@ class ExcelImportQueueService extends ChangeNotifier {
           next.progress = 1;
           next.status = ExcelImportJobStatus.failed;
           next.preview = null;
+          next.customerReview = null;
+          next._customerApproval = null;
           next.message = error is PostgrestException && next.voyage == '00'
               ? 'BASE 반영 실패 · ${error.message}\n최신 BASE를 확인한 뒤 다시 접수해 주세요.'
               : '처리 실패: $error';

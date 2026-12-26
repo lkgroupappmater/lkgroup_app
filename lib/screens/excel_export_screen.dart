@@ -325,7 +325,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
                   color: AppColors.textSecondary,
                 ),
               ),
-              ExcelBaseReviewActions(job: job),
+              ExcelBaseReviewActions(job: job, language: widget.language),
             ],
           ),
         ),
