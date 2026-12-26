@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException;
 import '../core/route_catalog.dart';
 import 'excel_base_preview.dart';
+import 'excel_customer_review.dart';
 import 'excel_file_metadata.dart';
 import 'excel_upload_transport.dart';
 import 'automation_workbook_rules.dart';
@@ -30,6 +31,7 @@ class ExcelImportResult {
     this.restoredRows = 0,
     this.customerRulesWaitingForPhone = 0,
     this.basePreview,
+    this.customerReview,
     this.message = '',
   });
 
@@ -49,6 +51,7 @@ class ExcelImportResult {
   // 이름/할인율은 있으나 전화번호가 없어 안전상 적용 대기 중인 규칙.
   final int customerRulesWaitingForPhone;
   final ExcelBasePreview? basePreview;
+  final ExcelCustomerReview? customerReview;
   final String message;
 }
 
@@ -147,6 +150,7 @@ class ExcelImportService {
     Uint8List bytes, {
     required String fileName,
     ExcelBasePreview? approvedPreview,
+    ExcelCustomerApproval? approvedCustomers,
     void Function(double progress, String message)? onProgress,
   }) async {
     onProgress?.call(0.12, 'Excel 구조 확인 중');
@@ -356,7 +360,43 @@ class ExcelImportService {
     }
     final uniqueRows = rows;
     if (uniqueRows.isEmpty) throw const FormatException('화물 행이 없는 파일은 동기화할 수 없습니다.');
-    final synchronize = AuthService.instance.currentUser?.role == UserRole.admin;
+    // The review precedes both administrator registration and the first staff
+    // chunk. Nothing is uploaded if the comparison fails or awaits a decision.
+    final owner = AuthService.instance.currentUser;
+    if (SupabaseConfig.isConfigured && owner?.role != UserRole.partner) {
+      void checkOwner() {
+        final current = AuthService.instance.currentUser;
+        if (owner == null || (owner.role != UserRole.admin && owner.role != UserRole.staff) ||
+            current?.id != owner.id || current?.role != owner.role ||
+            SupabaseService.client.auth.currentUser?.id != owner.id) {
+          throw StateError('업로드 계정 또는 권한이 변경됐습니다. 다시 접수해 주세요.');
+        }
+      }
+      onProgress?.call(0.34, '신규 고객 등록 전 기존 고객 확인 중');
+      final review = await ExcelCustomerReview.check(
+        uniqueRows,
+        approved: approvedCustomers,
+        lookup: (contacts) async {
+          checkOwner();
+          final result = await SupabaseService.client.rpc(
+            'review_excel_customers', params: {'p_rows': contacts});
+          checkOwner();
+          return result;
+        },
+      );
+      checkOwner();
+      if (review != null) {
+        return ExcelImportResult(
+          inserted: 0, skipped: skipped, customerRules: 0, customerReview: review,
+          message: approvedCustomers == null
+              ? '고객 ${review.groups.length}건 확인 대기 · 아직 저장하지 않았습니다.'
+              : '추천 정보가 변경됐습니다. 다시 확인해 주세요.',
+        );
+      }
+    } else if (approvedCustomers != null) {
+      throw StateError('고객 확인을 계속할 수 없습니다. 다시 접수해 주세요.');
+    }
+    final synchronize = owner?.role == UserRole.admin;
     if (synchronize) {
       await SupabaseService.client.rpc('admin_register_excel_customers', params: {
         'p_rows': uniqueRows.map((row) => {

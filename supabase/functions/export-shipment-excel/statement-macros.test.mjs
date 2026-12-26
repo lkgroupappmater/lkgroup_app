@@ -39,8 +39,11 @@ test('current account-refresh events skip grouped tabs without changing their ac
  const files={'xl/vbaProject.bin':writeCompound(c)};
  const result=upgradeStatementMacros(files);assert.equal(result.grouped_sheet_guard,true);
  const after=new TextDecoder().decode(decompressVba(readCompound(files['xl/vbaProject.bin']).entries.find(e=>e.name==='ThisWorkbook').data));
- assert.equal((after.match(/SelectedSheets.Count > 1 Then Exit Sub/g)||[]).length,2);
  const event=name=>after.match(new RegExp('Private Sub '+name+'\\b[\\s\\S]*?End Sub'))[0];
+ // Count guards within each procedure: the customer review has its own guard.
+ for (const name of ['Workbook_SheetCalculate','Workbook_SheetActivate','LKCustomerSuggestions']) {
+  assert.equal((event(name).match(/SelectedSheets\.Count > 1 Then Exit Sub/g)||[]).length,1,name);
+ }
  assert.match(event('Workbook_SheetCalculate'),/LKRefreshInvoiceAccount Sh, False/);
  assert.match(event('Workbook_SheetActivate'),/LKRefreshInvoiceAccount Sh/);
  assert.doesNotMatch(after,/Then RefreshKrwAccount Sh|Sh\.Calculate/);
