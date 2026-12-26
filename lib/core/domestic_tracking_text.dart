@@ -57,6 +57,17 @@ const domesticWords = <String, List<String>>{
   "waybillHelp": ["같은 명세서의 송장번호를 + 버튼으로 추가하세요. 번호별 배송업체를 선택하고 함께 저장합니다.", "Use + to add waybills for this statement. Select a carrier for each number and save together.", "ໃຊ້ປຸ່ມ + ເພີ່ມໃບສົ່ງໃນໃບລາຍການດຽວກັນ. ເລືອກຂົນສົ່ງແຕ່ລະເລກ ແລ້ວບັນທຶກພ້ອມກັນ."],
   "carrierHint": ["번호 형식에 따른 참고 추천입니다. 송장에 적힌 배송업체를 확인해 선택하세요.", "Suggestions use the number format only. Confirm the carrier printed on the waybill.", "ຄຳແນະນຳອີງຕາມຮູບແບບເລກເທົ່ານັ້ນ. ກວດບໍລິສັດທີ່ຢູ່ໃນໃບສົ່ງ."],
   "correctionHelp": ["업체나 송장번호를 정정하면 이전 배송사 이력은 초기화됩니다. 직접 등록한 이력과 사진은 유지됩니다.", "Correcting the carrier or number resets carrier events. Manually recorded events and photos are retained.", "ການແກ້ບໍລິສັດ ຫຼື ເລກໃບສົ່ງຈະລ້າງປະຫວັດຈາກຂົນສົ່ງ. ປະຫວັດທີ່ບັນທຶກເອງ ແລະ ຮູບຍັງຢູ່."],
+  "contactLookup": ["고객 정보", "Customer details", "ຂໍ້ມູນລູກຄ້າ"],
+  "contactName": ["이름 / 회사명", "Name / company", "ຊື່ / ຊື່ບໍລິສັດ"],
+  "contactPhone": ["연락처", "Phone number", "ເບີໂທລະສັບ"],
+  "INVALID_CONTACT_SEARCH": [
+    "이름·회사명은 공백을 제외하고 2자 이상, 연락처는 숫자 4~15자리로 입력하세요. 한 항목만 입력해도 됩니다.",
+    "Enter at least two non-space characters for the name or company, or 4–15 phone digits. You can use either field or both.",
+    "ປ້ອນຊື່ ຫຼື ຊື່ບໍລິສັດຢ່າງໜ້ອຍ 2 ຕົວອັກສອນໂດຍບໍ່ນັບຍະຫວ່າງ ຫຼື ເບີໂທ 4–15 ຕົວເລກ. ປ້ອນຢ່າງໃດຢ່າງໜຶ່ງ ຫຼື ທັງສອງກໍໄດ້."
+  ],
+  "contactHint": ["이름·회사명 또는 연락처 일부를 입력하세요. 두 항목을 함께 입력하면 둘 다 일치하는 배송만 표시됩니다.", "Enter part of a name, company or phone number. If you enter both fields, both must match.", "ປ້ອນບາງສ່ວນຂອງຊື່, ຊື່ບໍລິສັດ ຫຼື ເບີໂທ. ຖ້າປ້ອນທັງສອງຊ່ອງ ຂໍ້ມູນຕ້ອງກົງກັນທັງສອງ."],
+  "contactEmpty": ["일치하는 배송 내역이 없습니다. 고객 정보와 검색 조건을 확인해 주세요.", "No matching deliveries. Check the customer details and filters.", "ບໍ່ພົບລາຍການຈັດສົ່ງທີ່ກົງກັນ. ກວດຂໍ້ມູນລູກຄ້າ ແລະ ເງື່ອນໄຂຄົ້ນຫາ."],
+  "contactFiltersFailed": ["운송 조건을 불러오지 못했습니다. 고객 정보만으로도 조회할 수 있습니다.", "Could not load filters. You can still search by customer details.", "ໂຫຼດເງື່ອນໄຂບໍ່ໄດ້. ທ່ານຍັງສາມາດຄົ້ນຫາດ້ວຍຂໍ້ມູນລູກຄ້າໄດ້."],
   "lookupKind": ["조회 기준", "Search by", "ຄົ້ນຫາຕາມ"],
   "STATEMENT_REQUIRED": ["경로·연도·항차와 명세서 번호를 입력한 뒤 명세서 확인을 눌러 주세요.", "Choose the route, year and voyage, enter the number, then confirm the statement.", "ເລືອກເສັ້ນທາງ, ປີ, ຖ້ຽວ ແລະ ປ້ອນເລກ ແລ້ວກວດໃບລາຍການ."],
   "STATEMENT_NOT_FOUND": ["선택한 경로·연도·항차에서 명세서를 찾지 못했습니다.", "No statement matches the selected route, year and voyage.", "ບໍ່ພົບໃບລາຍການໃນເສັ້ນທາງ, ປີ ແລະ ຖ້ຽວທີ່ເລືອກ."],

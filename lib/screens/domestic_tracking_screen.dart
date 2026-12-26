@@ -89,6 +89,9 @@ class _DomesticTrackingSession extends StatefulWidget {
 
 class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with SharedUiTextState {
   final _number = TextEditingController();
+  final _contactName = TextEditingController();
+  final _contactPhone = TextEditingController();
+  bool get _byContact => _queryType == 'contact';
   String _carrier = '', _queryType = 'statement';
   String _route = '', _year = '', _voyage = '';
   String _mode = 'statement_lookup';
@@ -139,6 +142,8 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
   @override
   void dispose() {
     _number.dispose();
+    _contactName.dispose();
+    _contactPhone.dispose();
     super.dispose();
   }
 
@@ -162,7 +167,8 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
         _more = data['has_more'] == true;
         _resolvedLink = data['link_context'] is Map ? Map<String,dynamic>.from(data['link_context']) : null;
         _message = _rows.isEmpty
-            ? t((data['cargo_count'] as num? ?? 0) > 0 ? 'noLinked' : 'empty')
+            ? t(action == 'contact_lookup' ? 'contactEmpty'
+                : (data['cargo_count'] as num? ?? 0) > 0 ? 'noLinked' : 'empty')
             : null;
       });
     } catch (e) {
@@ -177,6 +183,50 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
     return _run('list_groups', {'page': _page});
   }
   Future<void> _loadPage({bool quiet = false}) => _run(_mode, {...(_mode == 'list_groups' ? <String, dynamic>{} : _submitted), 'page': _page}, quiet: quiet);
+
+  // A contact search must never reuse a statement link or another contact's page.
+  void _resetContactResults() {
+    _resolvedLink = null;
+    _mode = 'statement_lookup';
+    _submitted = {};
+    _rows = [];
+    _message = null;
+    _page = 0;
+    _more = false;
+    _expandedParcels.clear();
+    _expandedHistory.clear();
+  }
+
+  void _contactEdited(String _) {
+    if (_rows.isNotEmpty || _message != null || _more || _page != 0) {
+      setState(_resetContactResults);
+    }
+  }
+
+  Future<void> _lookupContact() {
+    final name = _contactName.text.trim();
+    final phone = _contactPhone.text.trim();
+    final validName = name.isEmpty || (name.length <= 160 &&
+        name.replaceAll(RegExp(r'\s'), '').runes.length >= 2 &&
+        RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(name));
+    final validPhone = phone.isEmpty || (phone.length <= 40 &&
+        RegExp(r'^\+?[0-9 ().-]+$').hasMatch(phone) &&
+        RegExp(r'^[0-9]{4,15}$').hasMatch(phone.replaceAll(RegExp(r'\D'), '')));
+    if ((name.isEmpty && phone.isEmpty) || !validName || !validPhone) {
+      setState(() {
+        _resetContactResults();
+        _message = t('INVALID_CONTACT_SEARCH');
+      });
+      return Future<void>.value();
+    }
+    _mode = 'contact_lookup';
+    _submitted = {
+      'name': name, 'phone': phone, 'route': _route,
+      'shipment_year': _year.isEmpty ? null : _year, 'voyage': _voyage,
+    };
+    return _loadPage();
+  }
+
   Future<void> _lookup([Map<String, dynamic>? row]) {
     if (row != null) {
       return _loadPage();
@@ -184,6 +234,7 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
     _page = 0;
     _expandedParcels.clear();
     if (!isOperator) _expandedHistory.clear();
+    if (_byContact) return _lookupContact();
     _mode = _queryType == 'tracking' ? 'lookup' : _queryType == 'statement' ? 'statement_lookup' : 'reference_lookup';
     _submitted = _queryType == 'tracking' ? {'carrier': _carrier, 'tracking_number': _number.text}
       : _queryType == 'statement' ? {'statement_number': _number.text.trim(), 'route': _route, 'shipment_year': _year, 'voyage': _voyage}
@@ -282,14 +333,20 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
         : ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(t(widget.manage ? 'manageHint' : 'hint')),
+              Text(t(_byContact ? 'contactHint' : widget.manage ? 'manageHint' : 'hint')),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(initialValue: _queryType, isExpanded: true,
                 decoration: InputDecoration(labelText: t('lookupKind')),
-                items: [for (final pair in [['statement','linkStatement'],['ecommerce','ecommerce'],['local','local'],['tracking','tracking']]) DropdownMenuItem(value: pair[0], child: Text(t(pair[1])))],
-                onChanged: _busy ? null : (v) => setState(() { _queryType = v!; _resolvedLink = null; })),
+                items: [for (final pair in [['statement','linkStatement'],['ecommerce','ecommerce'],['local','local'],['tracking','tracking'],['contact','contactLookup']]) DropdownMenuItem(value: pair[0], child: Text(t(pair[1])))],
+                onChanged: _busy ? null : (v) => setState(() {
+                  if (v != _queryType && (_byContact || v == 'contact')) {
+                    _resetContactResults();
+                  }
+                  _queryType = v!;
+                  _resolvedLink = null;
+                })),
               const SizedBox(height: 12),
-              if (_queryType == 'statement') _filters(),
+              if (_queryType == 'statement' || _byContact) _filters(),
               if (_queryType == 'tracking') DropdownButtonFormField<String>(
                 initialValue: _carrier,
                 isExpanded: true,
@@ -305,7 +362,27 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
                     : (v) => setState(() => _carrier = v ?? ''),
               ),
               const SizedBox(height: 12),
-              TextField(
+              if (_byContact) ...[
+                TextField(
+                  key: const Key('domestic-contact-name'),
+                  controller: _contactName,
+                  enabled: !_busy,
+                  maxLength: 160,
+                  decoration: InputDecoration(labelText: t('contactName')),
+                  onChanged: _contactEdited,
+                  onSubmitted: _busy ? null : (_) => _lookup(),
+                ),
+                TextField(
+                  key: const Key('domestic-contact-phone'),
+                  controller: _contactPhone,
+                  enabled: !_busy,
+                  maxLength: 40,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(labelText: t('contactPhone')),
+                  onChanged: _contactEdited,
+                  onSubmitted: _busy ? null : (_) => _lookup(),
+                ),
+              ] else TextField(
                 controller: _number,
                 onChanged: (_) => _resolvedLink = null,
                 maxLength: _queryType == 'tracking' ? 40 : 80,
@@ -398,15 +475,19 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
           items: [DropdownMenuItem(value: '', child: Text(t('any'))),
             ...values.map((v) => DropdownMenuItem(value: v,
               child: Text(key == 'route' ? RouteCatalog.localizedLabel(v, widget.language) : key == 'voyage' ? ShipmentPeriodLabels.voyage(v, widget.language) : ShipmentPeriodLabels.year(v, widget.language))))],
-          onChanged: _busy || _filtersLoading || values.isEmpty ? null : (v) => setState(() { onChanged(v ?? ''); _resolvedLink = null; }),
+          onChanged: _busy || _filtersLoading || values.isEmpty ? null : (v) => setState(() {
+            onChanged(v ?? '');
+            if (_byContact) _resetContactResults();
+            _resolvedLink = null;
+          }),
         ));
     return Column(children: [
       if (_filtersLoading) Text(t('filtersLoading')),
       if (_filtersFailed) Row(children: [
-        Expanded(child: Text(t('filtersFailed'))),
+        Expanded(child: Text(t(_byContact ? 'contactFiltersFailed' : 'filtersFailed'))),
         TextButton(onPressed: _busy ? null : _loadFilters, child: Text(t('retry'))),
       ]),
-      if (!_filtersLoading && !_filtersFailed && _batches.isEmpty) Text(t('filtersEmpty')),
+      if (!_byContact && !_filtersLoading && !_filtersFailed && _batches.isEmpty) Text(t('filtersEmpty')),
       select('route', _route, routes, (v) { _route = v; _year = ''; _voyage = ''; }),
       select('year', _year, years, (v) { _year = v; _voyage = ''; }),
       select('voyage', _voyage, voyages, (v) => _voyage = v),
