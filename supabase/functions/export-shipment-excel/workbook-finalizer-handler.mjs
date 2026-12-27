@@ -22,7 +22,7 @@ export function createWorkbookFinalizer({url,serviceKey,createClient,Unzip,Zip,Z
   try{
    const files=await unzipWorkbook(new Uint8Array(await req.arrayBuffer()),{Unzip});
    if(files['_lk_internal_identity_context.json']||files['_lk_internal_delivery_layout.xlsm'])throw new Error('Excel identity preparation was not completed.');
-   const integrity=finalizeWorkbook(files);
+   const integrity=finalizeWorkbook(files,metadata);
    const encoded=await zipWorkbook(files,{Zip,ZipPassThrough});
    const stamp=new Date().toISOString().replace(/[:.]/g,'-');
    const path=`${route}/${year}/${voyage}/${stamp}_${name}`;
