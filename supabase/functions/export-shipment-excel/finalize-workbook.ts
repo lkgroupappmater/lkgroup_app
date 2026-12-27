@@ -6,8 +6,9 @@ import {validateWorkbookFormulas} from './workbook-integrity.mjs';
 import {compactWorkbook,validateWorkbookPackage} from './workbook-package.mjs';
 import {consumeWorkbookFinalization} from './finalization-preparation.mjs';
 import {upgradeStatementMacros} from './statement-macros.mjs';
+import {prepareReceiptBaseWorkbook} from './receipt-base-workbook.mjs';
 
-export function finalizeWorkbook(files:Record<string,Uint8Array>){
+export function finalizeWorkbook(files:Record<string,Uint8Array>,metadata?:{route:string,voyage:string}){
  const prepared=consumeWorkbookFinalization(files);
  const discount=applyDiscountMatching(files);
  const sharedCompatibility=normalizeExcelSharedFormulas(files);
@@ -20,5 +21,6 @@ export function finalizeWorkbook(files:Record<string,Uint8Array>){
  };
  const compact=compactWorkbook(files);
  const templateStyles={...finishTemplateStyleGuard(files),capture_stage:prepared.captureStage};
- return {...integrity,customer_suggestions:customerSuggestions,base_compaction:{...compact,bulk_indexed:macro.present||false,save_refresh_optimized:macro.save_refresh_optimized||false},template_styles:templateStyles,calculation_chain_reset:prepared.calculationChain,package_integrity:validateWorkbookPackage(files)};
+ const receiptBase=prepareReceiptBaseWorkbook(files,metadata);
+ return {...integrity,...(receiptBase?{receipt_base_maintenance:receiptBase}:{}),customer_suggestions:customerSuggestions,base_compaction:{...compact,bulk_indexed:macro.present||false,save_refresh_optimized:macro.save_refresh_optimized||false},template_styles:templateStyles,calculation_chain_reset:prepared.calculationChain,package_integrity:validateWorkbookPackage(files)};
 }
