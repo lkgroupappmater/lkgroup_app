@@ -658,6 +658,10 @@ class ShipmentService {
       'unloading_zone': '${row['unloading_zone'] ?? row['zone'] ?? ''}',
       'notes': '${row['notes'] ?? row['remark'] ?? ''}',
       'received_at': row['received_at'],
+      if (row.containsKey('receipt_review_override'))
+        'receipt_review_override': row['receipt_review_override'],
+      if (row.containsKey('receipt_review_suggested'))
+        'receipt_review_suggested': row['receipt_review_suggested'],
       'status': row['status'] ?? 'registered',
     };
   }

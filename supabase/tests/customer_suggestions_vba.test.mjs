@@ -31,7 +31,9 @@ test('only affected receipt rows, one registry scan per paste, no edits or exter
   assert.ok(src.indexOf('NextRecord:') < src.indexOf('For Each area In changed.Areas'));
   assert.match(src, /If Not seen\(i\) Then/);
   assert.match(src, /SafeExit:\r\n    Application.EnableEvents = oldEvents/);
-  assert.doesNotMatch(src, /\.(Value2?|Formula\w*|Style|Font|Interior)\s*=|InputBox|CreateObject|Select Case Q|Range\("Q/i);
+  const writeSnapshot='ws.Cells(r, 68).Value2 = snapshot';
+  assert.equal(src.split(writeSnapshot).length,2);
+  assert.doesNotMatch(src.replace(writeSnapshot,''), /\.(Value2?|Formula\w*|Style|Font|Interior)\s*=|InputBox|CreateObject|Select Case Q|Range\("Q/i);
   assert.match(src, /pastedPhones.NumberFormat = "@"/);
   assert.match(src, /If cell.Validation.InputTitle <> helpTitle Then Exit Function/);
   assert.match(src, /\.ShowError = False/);
@@ -104,4 +106,17 @@ test('a single summary only for multi-row B:M block pastes with actual recommend
   assert.match(src, /phoneCell.NumberFormat = "General" And Not phoneCell.HasFormula Then phoneCell.NumberFormat = "@"/);
   assert.match(src, /ElseIf pastedPhones.NumberFormat = "General" And Not pastedPhones.HasFormula Then/);
   assert.doesNotMatch(src, /\.Select\b|CircleInvalid|\.Activate\b|AddComment|AddNote/);
+});
+
+test('upgrades an already-generated V1 workbook once and reattaches only the review fill after pasting', () => {
+  const v1 = bytes(old + "' LK_CUSTOMER_SUGGESTIONS_V1\r\n" +
+    'Private Sub LKCSRow()\r\n    phoneAdded = LKCSList(ws.Cells(r, 6), phones, why, caution)\r\nEnd Sub\r\n' +
+    'Private Sub LKCustomerSuggestions()\r\n    Set registry = Me.Worksheets("x")\r\nEnd Sub\r\n');
+  const upgraded=bindCustomerSuggestions(v1);
+  const source=asSource(upgraded);
+  assert.equal((source.match(/Sub Workbook_SheetChange/g)||[]).length,1);
+  assert.equal((source.match(/LK_RECEIPT_REVIEW_V1/g)||[]).length,1);
+  assert.match(source,/rule\.Formula1, "LKBoxReview"/);
+  assert.match(source,/rule\.ModifyAppliesToRange area/);
+  assert.equal(bindCustomerSuggestions(upgraded), null);
 });

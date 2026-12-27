@@ -1,6 +1,7 @@
 // Only add ASCII to the original workbook module. The existing source can
 // contain CP949 bytes and must never be transcoded through a UTF-8 decoder.
 const marker = 'LK_CUSTOMER_SUGGESTIONS_V1';
+const reviewMarker = 'LK_RECEIPT_REVIEW_V1';
 const literal = s => [...s.matchAll(/[ -~]+|[^ -~]/gu)].map(([c]) =>
   c.charCodeAt(0) < 128 ? '"' + c.replaceAll('"','""') + '"' :
   'ChrW(&H' + c.charCodeAt(0).toString(16).toUpperCase() + ')').join(' & ');
@@ -278,9 +279,58 @@ SafeExit:
 End Sub
 `.replace(/«([^»]+)»/g, (_,s) => literal(s)).replace(/\n/g, '\r\n');
 
+// Upgrade workbooks that already contain the original suggestion module. Keep
+// the original CP949 bytes and all existing Workbook_SheetChange handlers.
+function addReviewCapture(source) {
+  const anchor=/^(    phoneAdded = LKCSList\(ws\.Cells\(r, 6\), phones, why, caution\))[ \t]*\r?$/m;
+  if(!anchor.test(source))throw Error('Cannot locate the customer suggestion decision.');
+  const capture=[
+    '    \' '+reviewMarker,
+    '    If Not IsError(ws.Cells(r, 5).Value2) And Not IsError(ws.Cells(r, 6).Value2) Then',
+    '        Dim snapshot As String',
+    '        snapshot = Len(CStr(ws.Cells(r, 5).Value2)) & "|" & CStr(ws.Cells(r, 5).Value2) & "|" & CStr(ws.Cells(r, 6).Value2)',
+    '        If Len(nameList) > 0 Or Len(phones) > 0 Then',
+    '            snapshot = "Y" & snapshot',
+    '        ElseIf Len(nm) > 0 Or Len(Trim$(raw)) > 0 Then',
+    '            snapshot = "N" & snapshot',
+    '        Else',
+    '            snapshot = ""',
+    '        End If',
+    '        If CStr(ws.Cells(r, 68).Value2) <> snapshot Then ws.Cells(r, 68).Value2 = snapshot',
+    '    End If',
+  ].join('\r\n');
+  const pasted='    Set registry = Me.Worksheets(';
+  const start=source.indexOf(pasted,source.indexOf('Private Sub LKCustomerSuggestions('));
+  if(start<0)throw Error('Cannot locate the receipt paste handler.');
+  // Ordinary Excel paste can shrink a CF rule's AppliesTo in B:M. A6 is
+  // outside the operator's paste range and retains references to our rules.
+  const restore=[
+    'Private Sub LKCSRestoreFills(ByVal sh As Worksheet)',
+    '    Dim rule As Object, area As Range, last As Long',
+    '    On Error GoTo Done',
+    '    last = sh.Cells(sh.Rows.Count, 66).End(xlUp).Row',
+    '    If last < 6 Then Exit Sub',
+    '    Set area = sh.Range("A6:BM" & last)',
+    '    For Each rule In sh.Range("A6").FormatConditions',
+    '        If rule.Type = xlExpression Then',
+    '            If InStr(1, rule.Formula1, "LKBoxReview", vbBinaryCompare) > 0 Then',
+    '                If rule.AppliesTo.Address <> area.Address Then',
+    '                    rule.ModifyAppliesToRange area',
+        '                End If',
+    '            End If',
+    '        End If',
+    '    Next rule',
+    'Done:',
+    'End Sub',
+  ].join('\r\n');
+  source=source.slice(0,start)+'    If target.CountLarge > 1 Then LKCSRestoreFills sh\r\n'+source.slice(start);
+  return source.replace(anchor,(_,line)=>line+'\r\n'+capture+'\r')+'\r\n'+restore+'\r\n';
+}
+
 export function bindCustomerSuggestions(bytes) {
   let source = Array.from(bytes, b => String.fromCharCode(b)).join('');
-  if (source.includes(marker)) return null;
+  if (source.includes(reviewMarker)) return null;
+  if (source.includes(marker)) return Uint8Array.from(addReviewCapture(source), c=>c.charCodeAt(0));
   const event = /^[ \t]*(?:(?:Private|Public)\s+)?Sub\s+Workbook_SheetChange\s*\(/gim;
   const matches = [...source.matchAll(event)];
   if (!matches.length) {
@@ -292,5 +342,5 @@ export function bindCustomerSuggestions(bytes) {
     const at = start + args[0].length;
     source = source.slice(0, at) + '    LKCustomerSuggestions ' + args[1] + ', ' + args[2] + '\r\n' + source.slice(at);
   }
-  return Uint8Array.from(source + "\r\n' " + marker + "\r\n" + helpers, c => c.charCodeAt(0));
+  return Uint8Array.from(addReviewCapture(source + "\r\n' " + marker + "\r\n" + helpers), c => c.charCodeAt(0));
 }

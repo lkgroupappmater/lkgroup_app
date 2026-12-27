@@ -152,8 +152,12 @@ class ExcelCustomerReview {
       for (var i = 0; i < groups.length; i++) approved._choices[i]._resolve(groups[i]),
     ];
     for (var i = 0; i < groups.length; i++) {
-      if (resolved[i] == groups[i].contact) continue;
       for (final index in groups[i].indices) {
+        if (rows[index].containsKey('receipt_review_override') ||
+            rows[index].containsKey('receipt_review_suggested')) {
+          rows[index]['receipt_review_suggested'] = false;
+        }
+        if (resolved[i] == groups[i].contact) continue;
         rows[index]['consignee_name'] = resolved[i].name;
         rows[index]['consignee_phone'] = resolved[i].phone;
       }
