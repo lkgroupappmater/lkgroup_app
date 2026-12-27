@@ -634,7 +634,9 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
  const deliveryByKey=new Map(tables.delivery.slice(5).map(r=>[r[0],r]));
  const summaries=new Map(),recoveryByReceipt=new Map(tables.controls.slice(5).map(r=>[r[7].value,Number(r[13])||0]));
  const byBox=new Map(shipments.map(shipment=>[String(shipment.box_number??'').trim().toUpperCase(),shipment]));
- const sharedColumns=['BN','BR','BS','BT'];
+ // BN contains a calculated range and BO can refer to the customer sheets.
+ // Excel requires individual formulas for those two expressions.
+ const sharedColumns=['BR','BS','BT'];
  let firstReviewRow;
  files[cargoPath]=rewriteWorksheetRows(files[cargoPath],(row,n)=>{
   const r=Number(n);
@@ -654,11 +656,13 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
   const inputs=receiptReviewInputs(shipment,name,phone);
   const updates={BG:cache.BG,BH:cache.BH};
   for(const c of ['BM','BP','BQ'])if(cells.has(c)||inputs[c])updates[c]=inputs[c]||'';
-  const review=receiptReviewFormulas(r,registryLast,passive,r===firstReviewRow);
+  const firstReview=r===firstReviewRow;
+  const review=receiptReviewFormulas(r,registryLast,passive);
+  updates.BN=formula(review.BN,shipment?.receipt_review_color||'');
   updates.BO=formula(review.BO,shipment?.receipt_review_suggested?1:0);
   for(const [i,c] of sharedColumns.entries()){
-   updates[c]={shared:maxSharedId+i+1,value:c==='BN'?(shipment?.receipt_review_color||''):''};
-   if(r===firstReviewRow)Object.assign(updates[c],{formula:review[c],range:`${c}${r}:${c}${last}`});
+   updates[c]={shared:maxSharedId+i+1,value:''};
+   if(firstReview)Object.assign(updates[c],{formula:review[c],range:`${c}${r}:${c}${last}`});
   }
   if(!cache.AH)cache.R=cache.BF;
   const formulas=identityCargoFormulas(r,last,tables.ids.length,tables.controls.length,tables.delivery.length,prefix);
