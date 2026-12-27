@@ -128,3 +128,5 @@ export function attachCustomerChoices(files, mappings, last) {
   for (const [path,bytes] of writes) files[path]=bytes;
   return total;
 }
+
+export {container as childContainer, append as appendChildren, nameAfter, validationAfter};

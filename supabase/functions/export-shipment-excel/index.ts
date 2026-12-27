@@ -2244,7 +2244,7 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
     const { data: shipments, error: shipmentError } = await admin
       .from('shipments')
       .select(
-        'id,box_number,invoice_number,sender_name,consignee_name,consignee_phone,contents,package_type,quantity,weight_kg,length_cm,width_cm,height_cm,receipt_number,receipt_number_locked,receipt_number_override,data_locked,unloading_zone,recipient_unknown,recipient_recovered_order,notes,special_note_auto,received_at,created_at',
+        'id,box_number,invoice_number,sender_name,consignee_name,consignee_phone,contents,package_type,quantity,weight_kg,length_cm,width_cm,height_cm,receipt_number,receipt_number_locked,receipt_number_override,data_locked,unloading_zone,recipient_unknown,recipient_unknown_confirmed_at,manual_uncertain,recipient_recovered_order,receipt_review_override,receipt_review_suggested,receipt_review_color,notes,special_note_auto,received_at,created_at',
       )
       .eq('route', shipmentRouteLabel)
       .eq('shipment_year', shipmentYear)

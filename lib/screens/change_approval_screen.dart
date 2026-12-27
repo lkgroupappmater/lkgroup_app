@@ -1463,7 +1463,9 @@ class _ChangeApprovalScreenState extends State<ChangeApprovalScreen> with AutoRe
     Map<String, dynamic> current,
   ) {
     if (changes.isEmpty) return '변경 내용 없음';
-    const labels = {
+    final labels = {
+      'receipt_review_override': ['확인 표시색', 'Review color', 'ສີກວດສອບ'][widget.language.index],
+      'receipt_review_suggested': ['추천 확인 필요', 'Suggestion pending', 'ລໍຖ້າກວດຄຳແນະນຳ'][widget.language.index],
       'box_number': '화물번호',
       '_excel_action': 'Excel 화물 처리',
       'consignee_name': '이름/수령인',

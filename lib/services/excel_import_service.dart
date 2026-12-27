@@ -307,6 +307,22 @@ class ExcelImportService {
             map['weight_kg'],
           ].any((v) => '${v ?? ''}'.trim().isNotEmpty);
           if (!hasBusinessData) continue;
+          // Older templates have neither header. A blank in the new color
+          // column explicitly restores automatic highlighting.
+          if (headers.contains('receipt_review_override')) {
+            final color = '${map['receipt_review_override'] ?? ''}'.trim();
+            if (!const {'', '자동', '표시 없음', '노랑', '주황', '초록', '파랑', '보라'}.contains(color)) {
+              throw FormatException('$location · $box · 확인 표시색 목록에서 색을 선택해 주세요.');
+            }
+            map['receipt_review_override'] = color.isEmpty || color == '자동' ? null : color;
+          }
+          final suggested = '${map.remove('receipt_review_suggested') ?? ''}'.toUpperCase();
+          if (suggested.isNotEmpty && suggested != '#LK_UNCALCULATED!') {
+            if (!const {'1', '0', 'TRUE', 'FALSE'}.contains(suggested)) {
+              throw FormatException('$location · $box · 추천 확인 필요 값을 다시 계산해 주세요.');
+            }
+            map['receipt_review_suggested'] = suggested == '1' || suggested == 'TRUE';
+          }
           for (final field in ['box_number','invoice_number','sender_name','consignee_name','consignee_phone','contents','package_type','quantity','weight_kg','length_cm','width_cm','height_cm','received_at']) {
             if (RegExp(r'^#(?:REF!|VALUE!|DIV/0!|N/A|NAME\?|NUM!|NULL!|LK_UNCALCULATED!)$').hasMatch('${map[field] ?? ''}')) {
               final label = cargoRows[headerIndex][headers.indexOf(field)];
@@ -2014,6 +2030,8 @@ class ExcelImportService {
       '비고': 'notes',
       'remark': 'notes',
       '접수일': 'received_at',
+      '확인_표시색': 'receipt_review_override',
+      '추천_확인_필요': 'receipt_review_suggested',
     };
     return aliases[key] ?? key;
   }

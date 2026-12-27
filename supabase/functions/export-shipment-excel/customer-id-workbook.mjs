@@ -1,3 +1,5 @@
+import {receiptReviewInputs,receiptReviewFormulas,registeredPhoneListMatch} from './receipt-review-cells.mjs';
+import {applyReceiptReviewFormatting} from './receipt-review-format.mjs';
 import {attachCustomerChoices} from './customer-validation.mjs';
 import {isCombinedDeliverySheet} from './base-rule-sections.mjs';
 import {deliverySheetIndex} from './shared-delivery-layout.mjs';
@@ -9,9 +11,9 @@ import {planDeliveryBlocks, deliveryNumber} from './shared-delivery-blocks.mjs';
 // remain in their original ZIP entries. The three new sheets use one data model
 // shared with the authored spreadsheet prototype and the online exporter.
 import {unknownPrefixZone,unknownZoneCondition} from './unknown-zone.mjs';
-import {rewriteWorksheetRows,worksheetIdentityRange} from './worksheet-rows.mjs';
+import {rewriteWorksheetRows,worksheetMetadata} from './worksheet-rows.mjs';
 import {captureSharedFormulaMasters,restoreSharedFormulaMasters,recoverDeliverySelectorMasters} from './workbook-integrity.mjs';
-export const ID_WORKBOOK_VERSION='2026-12-26.customer-suggestions-v23';
+export const ID_WORKBOOK_VERSION='2026-12-27.receipt-review-v24';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const xml=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 const unxml=v=>String(v??'').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&apos;',"'").replaceAll('&amp;','&');
@@ -37,6 +39,10 @@ function sharedStrings(files){return files['xl/sharedStrings.xml']?[...txt(files
 export function cellValue(cell,strings){if(/\bt="inlineStr"/.test(cell))return [...cell.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m=>unxml(m[1])).join('');const v=unxml(cell.match(/<v>([\s\S]*?)<\/v>/)?.[1]??'');return /\bt="s"/.test(cell)?strings[Number(v)]??'':v;}
 function cell(ref,value,style=''){
  const s=style?` s="${style}"`:'';
+ if(value?.shared!=null){
+  const f=value.range?`<f t="shared" si="${value.shared}" ref="${value.range}">${xml(value.formula)}</f>`:`<f t="shared" si="${value.shared}"/>`;
+  return `<c r="${ref}"${s}${typeof value.value==='number'?'':' t="str"'}>${f}<v>${xml(value.value)}</v></c>`;
+ }
  if(value&&typeof value==='object'&&'formula' in value)return `<c r="${ref}"${s}${typeof value.value==='number'?'':' t="str"'}><f>${xml(value.formula)}</f><v>${xml(value.value)}</v></c>`;
  return typeof value==='number'?`<c r="${ref}"${s}><v>${value}</v></c>`:`<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
 }
@@ -57,13 +63,13 @@ function readRow(row,c,strings){
  row.values??=new Map();if(row.values.has(c))return row.values.get(c);
  row.cells??=parsedCells(row.xml);const value=cellValue(row.cells.get(c)??'',strings);row.values.set(c,value);return value;
 }
-function hideColumns(text,start,end){
+function hideColumns(text,start,end,visible=false){
  const cols=text.match(/<cols>([\s\S]*?)<\/cols>/)?.[1]??'';
  const pieces=[];for(const m of cols.matchAll(/<col\b[^>]*\/>/g)){const lo=Number(m[0].match(/min="(\d+)"/)[1]),hi=Number(m[0].match(/max="(\d+)"/)[1]);
   if(hi<start||lo>end){pieces.push({lo,xml:m[0]});continue;}
   if(lo<start)pieces.push({lo,xml:m[0].replace(/max="\d+"/,`max="${start-1}"`)});
   if(hi>end)pieces.push({lo:end+1,xml:m[0].replace(/min="\d+"/,`min="${end+1}"`)});
- }pieces.push({lo:start,xml:`<col min="${start}" max="${end}" width="14" hidden="1" customWidth="1"/>`});
+ }pieces.push({lo:start,xml:`<col min="${start}" max="${end}" width="${visible?16:14}"${visible?'':' hidden="1"'} customWidth="1"/>`});
  const replacement='<cols>'+pieces.sort((a,b)=>a.lo-b.lo).map(x=>x.xml).join('')+'</cols>';return cols?text.replace(/<cols>[\s\S]*?<\/cols>/,replacement):text.replace('<sheetData>',replacement+'<sheetData>');
 }
 function put(row,ref,value){const re=new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*?(?:\\/>|>[\\s\\S]*?<\\/c>)`);const found=row.match(re);const replacement=cell(ref,value,found?.[0].match(/\bs="(\d+)"/)?.[1]??'');return found?row.replace(re,()=>replacement):row.replace('</row>',replacement+'</row>');}
@@ -113,25 +119,35 @@ function customerIdSheet(files,ids,customers=[]){
  // A:E. Sparse rows beyond the original filter produce only hidden cells.
  const rows=ids.map(row=>row.slice());
  const passive=!files['xl/vbaProject.bin'];
- const nameOwners=new Map(),allPhones=new Map();
- if(passive)for(const [name,display,no] of contacts.values()){
+ const nameOwners=new Map(),allPhones=new Map(),sharedNames=new Set(),fullNumbers=new Map();
+ for(const [name,display,no] of contacts.values()){
   const base=nameKey(name);
   if(nameOwners.has(base)&&nameOwners.get(base)!==no){
-   guarded.add(nameOwners.get(base));guarded.add(no);
+   sharedNames.add(base);
+   if(passive){guarded.add(nameOwners.get(base));guarded.add(no);}
   }else nameOwners.set(base,no);
   if(!allPhones.has(no))allPhones.set(no,[]);
   allPhones.get(no).push(display);
+  if(!fullNumbers.has(no))fullNumbers.set(no,new Set());
+  const numbers=fullNumbers.get(no),key=phoneKey(display);
+  numbers.add(key);
+  for(const prefix of ['82','0082','856','00856']){
+   const variant=prefix+key.slice(1);
+   if(phoneKey(variant)===key)numbers.add(variant);
+  }
  }
  rows[4][6]='등록 이름';rows[4].push('등록 연락처','고객 번호','보호');
- if(passive)rows[4].push('이름 키','번호 키','등록 번호 목록');
+ rows[4].push('이름 키','번호 키');
+ rows[4].push('등록 번호 목록','전체 연락처 키');
  let i=5;
  for(const [name,phone,no] of contacts.values()){
   const row=rows[i++]??=[];
   row[6]=name;row.push(phone,no,guarded.has(no)?'1':'0');
-  if(passive)row.push(nameKey(name),'p'+phoneKey(phone),allPhones.get(no).join(' / '));
+  row.push(nameKey(name),'p'+phoneKey(phone));
+  row.push(passive?allPhones.get(no).join(' / '):'', sharedNames.has(nameKey(name))||guarded.has(no)?'':'/'+[...fullNumbers.get(no)].join('/')+'/');
  }
- newSheet(files,'고객 ID',rows,{widths:[48,32,28,15,18],hiddenColumns:[1,6,7,8,9,10,...(passive?[11,12,13]:[])],filterRef:`A5:E${Math.max(6,ids.length)}`});
- return passive?i:0;
+ newSheet(files,'고객 ID',rows,{widths:[48,32,28,15,18],hiddenColumns:[1,6,7,8,9,10,11,12,13,14],filterRef:`A5:E${Math.max(6,ids.length)}`});
+ return i;
 }
 // Optional evidence for review only. Splitting before normalization preserves
 // line breaks. Compare a numbered variant only with the unsuffixed name.
@@ -296,11 +312,12 @@ function addProvisionalSheet(files,tables,source,last,spot=false,lookupLast=0,ma
    const n=q+'BA'+r,p=q+'BB'+r,active=`AND(${q}BC${r}=0,${n}<>"",${n}<>"고객이름",ISERROR(FIND("?",${n})),ISERROR(FIND("*",${n})))`;
    const l='L'+r,m='M'+r;
    const blocked=`OR(IF(${l},INDEX(${ids('J')},${l})="1",FALSE),IF(${m},INDEX(${ids('J')},${m})="1",FALSE))`;
+   const multi=spot?'FALSE':registeredPhoneListMatch(q+'BR'+r,`INDEX(${ids('N')},${m})`);
    const prefix=`IF(${q}BD${r}=1,LEFT(${q}E${r},FIND("/",${q}E${r}))&" ","")`;
    rows[r-1].push(
     formula(`IF(OR(${l}=0,K${r}="",K${r}="지불처·동명이인 확인"),"",${prefix}&INDEX(${ids('G')},${l}))`),
     formula(`IF(OR(${m}=0,K${r}="",K${r}="지불처·동명이인 확인"),"",INDEX(${ids('M')},${m}))`),
-    formula(`IF(${l}+${m}=0,"",IF(${blocked},"지불처·동명이인 확인",IF(AND(${l}>0,${m}>0),IF(INDEX(${ids('I')},${l})=INDEX(${ids('I')},${m}),"","지불처·동명이인 확인"),IF(${l},"연락처 일치 · 이름 확인","이름 일치 · 누락 또는 다른 번호 확인"))))`),
+    formula(`IF(${l}+${m}=0,"",IF(${blocked},"지불처·동명이인 확인",IF(AND(${l}>0,${m}>0),IF(INDEX(${ids('I')},${l})=INDEX(${ids('I')},${m}),"","지불처·동명이인 확인"),IF(${l},"연락처 일치 · 이름 확인",IF(${multi},"","이름 일치 · 누락 또는 다른 번호 확인")))))`),
     formula(`IF(AND(${active},LEN(${p})>=9),IFERROR(MATCH(${p},${ids('L')},0),0),0)`,0),
     formula(`IF(${active},IFERROR(MATCH(SUBSTITUTE(${n},"~","~~"),${ids('K')},0),0),0)`,0)
    );
@@ -603,24 +620,46 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
   files[path]=bytes(text);
  }
  const cargoData=cargoPath?files[cargoPath]:new Uint8Array();
- const {hasRanking,last}=worksheetIdentityRange(cargoData);
+ const {hasRanking,last,maxSharedId}=worksheetMetadata(cargoData);
  const tables=makeIdentityTables(context,{prefix,shipments,deliveryRefs,deliveryRefFormulas,cargoLast:last,cargo:!!cargoPath});
  const legacy=context.numberingMode==='legacy';
- const lookupLast=customerIdSheet(files,tables.ids,context.customers);
+ const registryLast=customerIdSheet(files,tables.ids,context.customers);
+ const passive=!files['xl/vbaProject.bin'],lookupLast=passive?registryLast:0;
  newSheet(files,'명세서 번호 관리',tables.controls,{widths:[22,18,34,20,20,14,20,20,14,22],hiddenColumns:[1,11,12,13,15],inputColumns:[{column:'F',values:['자동','잠금']}]});
  newSheet(files,'배송 매칭 확인',tables.delivery,{widths:[45,18,18,18,70,20,30,26,20,16,14,28,28,24,16,18,50,35],hiddenColumns:[1,2,3,9,10,11,12,13,14,15,16,17,18,19]});
- if(!cargoPath||last<=6){const spotCount=connectSpotStatements(files,tables,strings,prefix,legacy,lookupLast);return {tables,combinedInputs,applied:spotCount>0,spotCount,version:ID_WORKBOOK_VERSION};}
+ if(!cargoPath||last<=6&&!/<c\b[^>]*\br="B[56]"/.test(txt(cargoData))){const spotCount=connectSpotStatements(files,tables,strings,prefix,legacy,lookupLast);return {tables,combinedInputs,applied:spotCount>0,spotCount,version:ID_WORKBOOK_VERSION};}
  addProvisionalSheet(files,tables,'물품 입고 내역',last,false,lookupLast,[{path:cargoPath,nameRef:'E6:E'+last,phoneRef:'F6:F'+last,row:null}]);
  const idByKey=new Map(tables.ids.slice(5).map(r=>[r[0],r[3]]));
  const controlByKey=new Map(tables.controls.slice(5).map(r=>[r[0],r[7].value]));
  const deliveryByKey=new Map(tables.delivery.slice(5).map(r=>[r[0],r]));
  const summaries=new Map(),recoveryByReceipt=new Map(tables.controls.slice(5).map(r=>[r[7].value,Number(r[13])||0]));
+ const byBox=new Map(shipments.map(shipment=>[String(shipment.box_number??'').trim().toUpperCase(),shipment]));
+ const sharedColumns=['BN','BR','BS','BT'];
+ let firstReviewRow;
  files[cargoPath]=rewriteWorksheetRows(files[cargoPath],(row,n)=>{
-  const r=Number(n);if(r<6||r>last)return row;
+  const r=Number(n);
+  if(r===5){
+   const cells=parsedCells(row);
+   const headerStyle=cells.get('Q')?.match(/\bs="(\d+)"/)?.[1]||'';
+   if(!cells.has('BM'))cells.set('BM',cell('BM5','확인 표시색',headerStyle));
+   return patchRow(row,r,{BM:'확인 표시색',BN:'적용 표시색',BO:'추천 확인 필요'},cells);
+  }
+  if(r<6||r>last)return row;
+  firstReviewRow??=r;
   const cells=parsedCells(row),get=c=>cellValue(cells.get(c)??'',strings);
   const name=get('E'),phone=get('F'),key=matchKey(name,phone),id=idByKey.get(key)||0,special=specialName(name),control=legacy?(get('N')?'LEGACY|'+get('N'):''):id?identityKey(id,special):get('AC')==='1'?'UNKNOWN':'',receipt=legacy?get('N'):control?controlByKey.get(control):name||phone?get('N')||'ID 확인 필요':'',delivery=deliveryByKey.get(key);
   const priorY=get('Y'),cache={BK:0,BL:id?customerCode(id):'',BJ:unknownPrefixZone(name)&&special?(recoveryByReceipt.get(receipt)||1e12+r):id,R:get('R'),BG:legacy?get('N'):get('BG')||get('N'),BH:get('BH')||key,BI:'p'+String(phone??'').replace(/\D/g,''),BA:nameKey(baseName(name)),BB:'p'+phoneKey(phone),BC:id,BD:special?1:0,BE:control||(!name&&!phone?'':get('AC')==='1'?'UNKNOWN':'SRC|'+key),Y:control||priorY,N:receipt,AH:delivery?.[1]?.value??'',BF:id?(delivery?.[3]?.value==='확인 필요'?'배송 매칭 확인 필요':''):name&&get('AC')!=='1'?'고객 ID 확인 필요':''};
+  const shipment=byBox.get(String(get('B')).trim().toUpperCase());
+  // A regenerated BASE or an empty voyage slot must never inherit an old box's review.
+  const inputs=receiptReviewInputs(shipment,name,phone);
   const updates={BG:cache.BG,BH:cache.BH};
+  for(const c of ['BM','BP','BQ'])if(cells.has(c)||inputs[c])updates[c]=inputs[c]||'';
+  const review=receiptReviewFormulas(r,registryLast,passive,r===firstReviewRow);
+  updates.BO=formula(review.BO,shipment?.receipt_review_suggested?1:0);
+  for(const [i,c] of sharedColumns.entries()){
+   updates[c]={shared:maxSharedId+i+1,value:c==='BN'?(shipment?.receipt_review_color||''):''};
+   if(r===firstReviewRow)Object.assign(updates[c],{formula:review[c],range:`${c}${r}:${c}${last}`});
+  }
   if(!cache.AH)cache.R=cache.BF;
   const formulas=identityCargoFormulas(r,last,tables.ids.length,tables.controls.length,tables.delivery.length,prefix);
   if(!hasRanking){
@@ -639,7 +678,8 @@ function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[]
   for(const [column,f] of Object.entries(formulas))updates[column]=formula(f,cache[column]??'');
   if(receipt&&!summaries.has(receipt))summaries.set(receipt,{id,receipt,recovered:recoveryByReceipt.get(receipt)||0,priority:unknownPrefixZone(name)&&special?7:special?6:receipt.endsWith(' XX')?5:delivery?.[1]?.value?.startsWith('L|')?1:delivery?.[1]?.value?.startsWith('C|')?2:/^박성호\s*대표님?$/.test(name)?4:3});
   return patchRow(row,r,updates,cells);
- },header=>hideColumns(header.replace(/<dimension\b[^>]*\/>/,`<dimension ref="A1:BL${Math.max(last,1010)}"/>`),53,64));
+ },header=>hideColumns(hideColumns(hideColumns(header.replace(/<dimension\b[^>]*\/>/,`<dimension ref="A1:BT${Math.max(last,1010)}"/>`),53,64),65,65,true),66,72));
+ applyReceiptReviewFormatting(files,{sheetPath},{cargoLast:last});
  const customerPath=sheetPath(files,'고객 리스트');
  if(customerPath){let i=0;const ordered=[...summaries.values()].sort((a,b)=>legacy?(a.recovered&&b.recovered?a.recovered-b.recovered:a.recovered?1:b.recovered?-1:a.receipt.localeCompare(b.receipt,'en',{numeric:true})):a.priority-b.priority||(a.priority===7?(a.recovered||1e12)-(b.recovered||1e12):a.id-b.id));let text=txt(files[customerPath]);
   text=text.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>{

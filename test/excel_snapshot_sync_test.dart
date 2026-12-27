@@ -60,6 +60,20 @@ void main() {
     expect(apply['p_preview_token'],'reviewed');expect(apply['p_rows'],preview['p_rows']);expect((apply['p_rows'] as List).length,50);
     expect(summary.updatedRows,50);expect(summary.removedRows,3);expect(summary.restoredRows,1);
   });
+  test('shipment sync preserves absent legacy keys and explicit automatic review color', () async {
+    await ShipmentService.instance.synchronizeExcelRows([
+      rows[0], {...rows[1], 'receipt_review_override': null, 'receipt_review_suggested': false},
+      {...rows[2], 'receipt_review_override': '표시 없음', 'receipt_review_suggested': true},
+    ]);
+    final payload = jsonDecode(calls.last.body)['p_rows'] as List;
+    expect(payload[0].containsKey('receipt_review_override'), isFalse);
+    expect(payload[0].containsKey('receipt_review_suggested'), isFalse);
+    expect(payload[1].containsKey('receipt_review_override'), isTrue);
+    expect(payload[1]['receipt_review_override'], isNull);
+    expect(payload[1]['receipt_review_suggested'], isFalse);
+    expect(payload[2]['receipt_review_override'], '표시 없음');
+    expect(payload[2]['receipt_review_suggested'], isTrue);
+  });
   test('timeout does not fall back to partial chunks',() async {
     failApply=true;
     await expectLater(ShipmentService.instance.synchronizeExcelRows(rows),throwsA(isA<PostgrestException>()));
@@ -249,6 +263,18 @@ void main() {
     }
     expect(input.last, cargo('C',name:'Synthetic B'));
     expect(calls, isEmpty);
+  });
+
+  test('confirming a contact clears pending review while preserving the manual color', () async {
+    final data = [
+      {...cargo('A'), 'receipt_review_override': '보라', 'receipt_review_suggested': true},
+      {...cargo('B', name: 'Synthetic B'), 'receipt_review_override': null},
+    ];
+    final review = (await ExcelCustomerReview.check(data, lookup: compare))!;
+    final approval = review.approve(const [ExcelCustomerChoice.existing(701), ExcelCustomerChoice.keep()]);
+    expect(await ExcelCustomerReview.check(data, lookup:compare, approved:approval), isNull);
+    expect(data.map((row) => row['receipt_review_suggested']), [false, false]);
+    expect(data.map((row) => row['receipt_review_override']), ['보라', null]);
   });
 
   test('manual editing keeps the special prefix and leading zero on reparse', () async {

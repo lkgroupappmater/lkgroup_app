@@ -40,11 +40,11 @@ test('hidden lookup can outgrow A:E without altering exact ID rows, styles, filt
       assert.ok(cells.get(ref).includes(i < 5 ? 's="21"' : 's="42"'));
     });
   }
-  assert.match(xml, /<dimension ref="A1:M11"\/>/);
+  assert.match(xml, /<dimension ref="A1:N11"\/>/);
   assert.match(xml, /<autoFilter ref="A5:E6"\/>/);
   for (let i = 1; i <= 4; i++) assert.ok(xml.includes(`<mergeCell ref="B${i}:E${i}"/>`));
   const cols = [...xml.matchAll(/<col min="(\d+)"[^>]*\/>/g)];
-  assert.deepEqual(cols.filter(m => m[0].includes('hidden="1"')).map(m => Number(m[1])), [1, 6, 7, 8, 9, 10, 11, 12, 13]);
+  assert.deepEqual(cols.filter(m => m[0].includes('hidden="1"')).map(m => Number(m[1])), [1, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   assert.deepEqual(cols.slice(0, 5).map(m => +m[0].match(/width="(\d+)"/)[1]), [48, 32, 28, 15, 18]);
   assert.equal(cells.has('F6'), false);
   assert.equal(cells.has('A7'), false);
@@ -117,11 +117,11 @@ test('XLSX lists and fallback columns use bounded ranges and no formula in E, F 
   assert.equal((source().match(/<dataValidation /g) || []).length, 2);
 });
 
-test('XLSM has a compact lookup and no additional per-input formulas', () => {
+test('XLSM retains its macro dropdowns and adds normalized contact keys for offline review fills', () => {
   const f = fixture();
   f['xl/vbaProject.bin'] = encode('synthetic');
   const {files,xml} = render({customers:[customer(83,'모의 고객','02000000888')]}, f);
-  assert.match(xml,/A1:J6/);
+  assert.match(xml,/A1:N6/);
   assert.doesNotMatch(decode(files[sheetPath(files,'신규 고객 ID')]), /추천 연락처|LKCSPhones/);
   assert.doesNotMatch(decode(files[sheetPath(files,'물품 입고 내역')]), /<dataValidation /);
   assert.equal(decode(files['xl/vbaProject.bin']),'synthetic');
@@ -135,4 +135,26 @@ test('individual statement templates use the original L2 and L4 cells', () => {
   assert.match(sheet,/sqref="L2"/);
   assert.match(sheet,/sqref="L4"/);
   assert.match(sheet,/INDEX\(LKCSPhones,1\)/);
+});
+
+test('receipt color and reviewed decision remain tied to the matching box across a split and re-export', () => {
+  const f=fixture();
+  f['xl/worksheets/sheet2.xml']=encode('<worksheet><cols><col min="65" max="72" hidden="1"/></cols><sheetData>'+
+    '<row r="5"><c r="Q5" s="7"/></row>'+
+    '<row r="6"><c r="B6" t="inlineStr"><is><t>S17(02)</t></is></c><c r="E6" t="inlineStr"><is><t>Kim</t></is></c><c r="F6" t="inlineStr"><is><t>01234567</t></is></c><c r="N6"/></row>'+
+    '<row r="7"><c r="B7" t="inlineStr"><is><t>S17(03)</t></is></c><c r="N7"/></row></sheetData></worksheet>');
+  f['xl/worksheets/sheet1.xml']=encode('<worksheet><sheetData><row r="4"><c r="A4" t="inlineStr"><is><t>LKS 01</t></is></c></row></sheetData></worksheet>');
+  const ctx={customers:[]};
+  const read=()=>decode(f['xl/worksheets/sheet2.xml']);
+  const ship={box_number:'s17(02)',receipt_review_override:'파랑',receipt_review_color:'파랑',receipt_review_suggested:false};
+  applyCustomerIdWorkbook(f,ctx,{shipments:[ship]});
+  assert.match(read(),/<c r="BM5" s="7"[^>]*>.*?확인 표시색/);
+  assert.match(read(),/<col min="65" max="65" width="16" customWidth="1"/);
+  assert.match(read(),/<c r="BP6"[^>]*><is><t[^>]*>N3\|Kim\|01234567<\/t>/);
+  assert.match(read(),/<c r="BN6"[^>]*><f [^>]*ref="BN6:BN7">[^<]+<\/f><v>파랑<\/v>/);
+  assert.doesNotMatch(read(),/<c r="BM7"/);
+  applyCustomerIdWorkbook(f,ctx,{shipments:[{...ship,box_number:'S17(03)',receipt_review_suggested:true}]});
+  assert.match(read(),/<c r="BM7"[^>]*><is><t[^>]*>파랑<\/t>/);
+  assert.match(read(),/<c r="BM6"[^>]*><is><t[^>]*><\/t>/);
+  assert.doesNotMatch(read(),/N3\|Kim\|01234567/);
 });
