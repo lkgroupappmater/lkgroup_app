@@ -42,3 +42,32 @@ test('a user worksheet with the Remark name and unknown headers is not overwritt
  const part=files['xl/worksheets/sheet1.xml'];
  assert.throws(()=>apply(files),/B2/);assert.equal(files['xl/worksheets/sheet1.xml'],part);
 });
+test('legacy combined Remark only clears an exact DB deletion and preserves formulas and manual notes',()=>{
+ const files=workbook(),w='xl/workbook.xml',part='xl/worksheets/sheet1.xml';
+ files[w]=new TextEncoder().encode(read(files,w).replace('name="Original"','name="시내·지방배송"'));
+ const rows=[
+  ['지방배송 고객 목록'],['No.','이름','전화번호','배송지'],['시내배송 고객 목록'],['No.','이름','전화번호','배송지'],
+  ['명세서 선공유 고객 목록'],['No.','이름','전화번호','내용','Internal'],
+  ['1','Deleted','02012345678','Old note','Keep me'],
+  ['2','Deleted','02012345678','Manual note','Keep also'],
+  ['3','Deleted','02087654321','Old note','Unmatched phone'],
+  ['4','Formula','02011111111','formula','Formula helper'],
+  ['5','Restored','02022222222','Prior','Restored helper']
+ ];
+ const xml='<worksheet><sheetData>'+rows.map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>{
+  const ref=String.fromCharCode(65+j)+(i+1);
+  return ref==='D10'?'<c r="D10" t="str"><f>A1</f><v>Calculated</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t>'+v+'</t></is></c>';
+ }).join('')+'</row>').join('')+'</sheetData></worksheet>';
+ const route_key='test',active={route_key,source_no:5,customer_name:'Restored',phone:'02022222222',content:'Re-added rule',active:true};
+ const deleted={route_key,customer_name:'Deleted',phone:'02012345678',content:'Old note'};
+ const data={...content,deliveries:[],shares:[active],route_key,remark_removals:[deleted,{...active,content:'Prior'},{route_key,customer_name:'Formula',phone:'02011111111',content:'Calculated'}]};
+ const reset=()=>{files[part]=new TextEncoder().encode(xml);};
+ for(const overrides of [{remark_removals:[]},{route_key:'another'},{shares:undefined}]){
+  reset();apply(files,{...data,...overrides});assert.match(read(files,part),/r="B7"[^>]*><is><t>Deleted/);
+ }
+ reset();apply(files,data,false);assert.match(read(files,part),/r="B7"[^>]*><is><t>Deleted/);
+ reset();apply(files,data);
+ const written=read(files,part),r7=written.match(/<row r="7">[\s\S]*?<\/row>/)[0];
+ assert.doesNotMatch(r7,/Deleted|02012345678|Old note/);assert.match(r7,/Keep me/);assert.match(r7,/r="A7"[^>]*><is><t>1/);
+ assert.match(written,/Manual note/);assert.match(written,/02087654321/);assert.match(written,/<f>A1<\/f><v>Calculated/);assert.match(written,/Re-added rule/);
+});
