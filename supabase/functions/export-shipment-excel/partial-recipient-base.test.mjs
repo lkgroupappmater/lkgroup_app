@@ -3,6 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {prepareReceiptBaseWorkbook} from './receipt-base-workbook.mjs';
 import * as compound from './statement-macros.mjs';
+import {upgradeUnifiedRecipientProject} from './unified-recipient-v5.mjs';
 import {upgradePartialRecipientProject} from './partial-recipient-v4.mjs';
 
 test('partial-recipient maintenance is scoped to the two receipt BASEs and preserves signed projects',()=>{
@@ -97,6 +98,16 @@ test('a generated project gets one CP949 patch and ambiguous input is left intac
   assert(code.includes('If LKPAccept(Sh, Target) Then Exit Sub\r\n    If LKCSQueuePaste(Sh, Target) Then Exit Sub'));
   assert.deepEqual(read(seed, 'Module1'), read(upgrade.project, 'Module1'));
   assert.strictEqual(upgradePartialRecipientProject(upgrade.project, compound).project, upgrade.project);
+
+  const unified = upgradeUnifiedRecipientProject(upgrade.project, compound);
+  assert.equal(unified.state, 'upgraded-v4-to-v5');
+  assert.equal(upgradeUnifiedRecipientProject(unified.project, compound).state, 'already-v5');
+  assert.deepEqual(read(upgrade.project, 'Module1'), read(unified.project, 'Module1'));
+  const newCode = new TextDecoder('euc-kr').decode(compound.decompressVba(read(unified.project,'ThisWorkbook')));
+  assert.ok(newCode.includes('mLUCanon = registry.Range("O6:Q" & last).Value2'));
+  assert.ok(newCode.includes('CStr(mLUCanon(pos, 3))'));
+  assert.ok(newCode.includes('지불처 수동 확인'));
+  assert.equal(upgradeUnifiedRecipientProject(seed, compound).state, 'unsupported');
 
   for (const contents of [lines.slice(1), [...lines, lines[2]], lines.slice(0,-1)]) {
     const unsupported = syntheticProject(contents);
