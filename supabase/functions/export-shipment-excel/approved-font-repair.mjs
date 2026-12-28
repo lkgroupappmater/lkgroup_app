@@ -1,6 +1,7 @@
 import {approvedFontReference as reference} from './approved-font-reference.mjs';
 import {deliverySheetIndex,styleMapper} from './shared-delivery-layout.mjs';
 import {rewriteWorksheetRows} from './worksheet-rows.mjs';
+import {rewriteWorksheetHeaderRows} from './worksheet-header-rows.mjs';
 import {richTextValue} from './cell-text-format.mjs';
 const enc=new TextEncoder(),dec=new TextDecoder(),bytes=s=>enc.encode(s),text=b=>dec.decode(b);
 
@@ -27,7 +28,7 @@ function renderRuns(value,spec,fixColors){
 
 // Repair the currently identified templates only. Later uploaded BASE/voyage
 // files remain authoritative, rather than being reset to an older font default.
-export function repairApprovedWorkbookFonts(files,templateDate,{force=false,onlyDelivery=false}={}){
+export function repairApprovedWorkbookFonts(files,templateDate,{force=false,onlyDelivery=false,boundedHeaders=false}={}){
  if(!force&&!(Number.isFinite(Date.parse(templateDate))&&Date.parse(templateDate)<=Date.parse(reference.legacy_before)))return null;
  const source={'xl/styles.xml':bytes(reference.styles),'xl/theme/theme1.xml':bytes(reference.theme)};
  const mapper=styleMapper(files,source),styles=text(files['xl/styles.xml']);
@@ -46,7 +47,7 @@ export function repairApprovedWorkbookFonts(files,templateDate,{force=false,only
   const spec=reference.sheets[sheet.name];if(!spec||!files[sheet.path])continue;
   if(onlyDelivery&&!['지방배송','시내배송'].includes(sheet.name))continue;
   const last=sheet.name==='고객 리스트'?3:sheet.name==='물품 입고 내역'?4:800;let count=0;
-  files[sheet.path]=rewriteWorksheetRows(text(files[sheet.path]),(row,n)=>n>last?row:row.replace(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g,cell=>{
+  const repairRow=(row,n)=>n>last?row:row.replace(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g,cell=>{
    const tag=cell.slice(0,cell.indexOf('>')+1),ref=attr(tag,'r');
    const deliveryInput=['지방배송','시내배송'].includes(sheet.name)&&/^[B-H][0-9]+$/.test(ref||'')&&Number(ref.slice(1))>=3;
    const profile=spec[ref]||(deliveryInput?spec[ref.replace(/[0-9]+$/,'3')]:null);if(!profile)return cell;
@@ -59,10 +60,14 @@ export function repairApprovedWorkbookFonts(files,templateDate,{force=false,only
     }
    }
    if(next!==cell){count++;changed++;}return next;
-  }));
+  });
+  const sourceBytes=files[sheet.path];
+  const prefix=boundedHeaders&&last<=4?rewriteWorksheetHeaderRows(sourceBytes,last,repairRow):null;
+  files[sheet.path]=prefix??rewriteWorksheetRows(text(sourceBytes),repairRow);
   sheets.push({sheet:sheet.name,changed_cells:count});
  }
  mapper.finish();
  files['xl/styles.xml']=bytes(text(files['xl/styles.xml']).replace(/<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/,()=>`<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>`));
  return {version:reference.version,changed_cells:changed,sheets};
 }
+
