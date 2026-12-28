@@ -5,12 +5,50 @@ import 'package:lkgroup_app/core/operational_localizations.dart';
 import 'package:lkgroup_app/core/route_catalog.dart';
 import 'package:lkgroup_app/core/shipment_period_labels.dart';
 import 'package:lkgroup_app/core/shared_ui_text_catalog.dart';
+import 'package:lkgroup_app/widgets/cargo_flow_app_bar.dart';
 import 'package:lkgroup_app/widgets/management_field_search.dart';
 import 'package:lkgroup_app/widgets/delivery_match_candidate.dart';
 import 'package:lkgroup_app/screens/delivery_review_history_screen.dart';
 import 'package:lkgroup_app/services/shared_ui_text_service.dart';
 
 void main() {
+  testWidgets('language menu and header show the public display codes', (tester) async {
+    var language = AppLanguage.korean;
+    await tester.pumpWidget(MaterialApp(
+      home: StatefulBuilder(
+        builder: (context, setState) => Scaffold(
+          appBar: CargoFlowAppBar(
+            title: 'LK Group',
+            selectedLanguage: language,
+            onLanguageChanged: (value) => setState(() => language = value),
+          ),
+        ),
+      ),
+    ));
+
+    final picker = find.byType(PopupMenuButton<AppLanguage>);
+    final labels = {
+      AppLanguage.korean: ('🇰🇷', 'KO', '한국어'),
+      AppLanguage.english: ('🇬🇧', 'EN', 'English'),
+      AppLanguage.lao: ('🇱🇦', 'LA', 'ລາວ'),
+    };
+    for (final entry in labels.entries) {
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      for (final (flag, code, name) in labels.values) {
+        final option = find.widgetWithText(PopupMenuItem<AppLanguage>, '$code  $name');
+        expect(find.descendant(of: option, matching: find.text(flag)), findsOneWidget);
+      }
+      final (flag, code, name) = entry.value;
+      await tester.tap(find.text('$code  $name'));
+      await tester.pumpAndSettle();
+      expect(language, entry.key);
+      expect(find.descendant(of: picker, matching: find.text(flag)), findsOneWidget);
+      expect(find.descendant(of: picker, matching: find.text(code)), findsOneWidget);
+    }
+    expect(language.code, 'lo');
+  });
+
   test('status and period dropdown labels follow the selected language', () {
     for (final language in AppLanguage.values) {
       for (final status in ['pending', 'reviewing', 'approved', 'rejected', 'completed']) {
