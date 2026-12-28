@@ -10,8 +10,9 @@ import {prepareReceiptBaseWorkbook} from './receipt-base-workbook.mjs';
 
 export function finalizeWorkbook(files:Record<string,Uint8Array>,metadata?:{route:string,voyage:string}){
  const prepared=consumeWorkbookFinalization(files);
- const discount=applyDiscountMatching(files);
- const sharedCompatibility=normalizeExcelSharedFormulas(files);
+ const seaBase=metadata?.route==='kr_la_sea' && metadata.voyage==='V00';
+ const discount=applyDiscountMatching(files,{boundedHelper:seaBase});
+ const sharedCompatibility=normalizeExcelSharedFormulas(files,{scanBytes:seaBase});
  const integrity={...validateWorkbookFormulas(files),excel_shared_formula_compatibility:sharedCompatibility,discount_identity:discount,freight_minimum_version:FREIGHT_MINIMUM_VERSION,freight_minimum_changed:prepared.freightMinimumChanged};
  const macro=upgradeStatementMacros(files);
  // Audit the installed entry point without returning contacts or module text.

@@ -84,3 +84,38 @@ test('an invalid recorded digest or a corrupt export copy is rejected',async()=>
  const y=fixture({corruptCopy:true});await assert.rejects(recoverConcurrentBaseDownload(y.admin,y.request));
  assert.equal(y.copies.size,0);assert.equal(y.removed.length,1);
 });
+
+import {exportBaseDuringVersionCheck} from './concurrent-base-download.mjs';
+
+function versionCheck(options={}){
+ const x=fixture(options), route='kr_la_sea',p=x.template.policy_summary;
+ x.request.route=route;x.template.route_key=route;x.state.route_key=route;
+ x.template.storage_path='base/'+route+'/original_'+x.request.fileName;
+ x.state.status='error';x.request.worker=false;x.request.exporterRevision='next-build';
+ p.validated_at='2030-01-01T12:00:00.000001+00:00';x.template.updated_at='2030-01-01T12:00:00.000001Z';
+ p.integrity.receipt_base_maintenance={version:3,canonical_registry:{version:1,customer_count:2},unified_recipient:'already-v5',
+   receipt_paste:'already-v3',presentation:{version:'sea-repair'}};
+ x.request.versions={shared:'shared',package:'package',freight:'freight',discount:'discount',fonts:'fonts',seaPresentation:'sea-repair'};
+ return x;
+}
+test('a checked, current SEA register can be served during a release-only check',async()=>{
+ const x=versionCheck();const got=await exportBaseDuringVersionCheck(x.admin,x.request,x.template,x.state);
+ assert.ok(got.storage_path);assert.equal(await x.copies.get(got.storage_path).text(),await x.payload.text());
+});
+test('a different source revision, newer manual upload, stale format, wrong route, or worker requires regeneration',async()=>{
+ for(const mutate of [
+  x=>{x.state.revision++;x.request.revision=x.state.revision},x=>{x.template.updated_at='2030-01-01T12:00:00.000002Z'},
+  x=>{x.request.worker=true},x=>{x.request.route='other'},x=>{x.request.voyage='01'},
+  x=>{x.state.exporter_revision=x.request.exporterRevision},x=>{x.template.policy_summary.integrity.receipt_base_maintenance.unified_recipient='already-v4'},
+  x=>{x.template.policy_summary.integrity.package_integrity.package_errors=1},
+  x=>{x.template.policy_summary.integrity.freight_notices={deadline_cells:1,period:'out of date'}}
+ ]){
+   const x=versionCheck();mutate(x);
+   assert.equal(await exportBaseDuringVersionCheck(x.admin,x.request,x.template,x.state),null);assert.equal(x.downloads.length,0);
+ }
+});
+test('a real DB revision committed while serving a release-only check cannot escape via the retry',async()=>{
+ const x=versionCheck();const prior=x.admin.from.bind(x.admin);
+ x.admin.from=table=>{x.state.revision=5;x.state.status='pending';return prior(table);};
+ await assert.rejects(exportBaseDuringVersionCheck(x.admin,x.request,x.template,x.state));assert.equal(x.copies.size,0);
+});

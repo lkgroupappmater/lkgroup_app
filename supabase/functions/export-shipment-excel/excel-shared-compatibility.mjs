@@ -2,6 +2,7 @@
 // calculated range tokens (MS-XLSB 2.5.98.98 SharedParsedFormula).
 
 
+import {Buffer} from 'node:buffer';
 export const EXCEL_SHARED_COMPATIBILITY_VERSION=1;
 const dec=new TextDecoder(),enc=new TextEncoder();
 const decode=s=>s.replace(/&(quot|apos|amp|lt|gt|#x[0-9a-f]+|#\d+);/gi,(match,code)=>{
@@ -56,10 +57,13 @@ function copyFormula(formula,from,to){
 // Each worksheet gets one master scan. Only affected sheets and shared groups
 // are rewritten. Ordinary formulas, array formulas, values, styles and metadata
 // stay byte-identical. A previously marked BASE bypasses this operation entirely.
-export function normalizeExcelSharedFormulas(files){
+export function normalizeExcelSharedFormulas(files,{scanBytes=false}={}){
  let expandedGroups=0,expandedCells=0;
  for(const [path,data] of Object.entries(files)){
   if(!/^xl\/worksheets\/[^/]+\.xml$/.test(path))continue;
+  // The master regex below requires this exact ASCII token. Inspect the bytes
+  // first so an ordinary or independent-array sheet never needs decoding.
+  if(scanBytes && data instanceof Uint8Array && Buffer.from(data.buffer,data.byteOffset,data.byteLength).indexOf('t="shared"')<0)continue;
   const xml=dec.decode(data),repairs=new Map();
   for(const m of xml.matchAll(masterFormula)){
    const formula=decode(m[1]);if(!unsafe(formula))continue;
