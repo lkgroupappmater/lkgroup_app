@@ -459,10 +459,25 @@ export function refreshCombinedDeliveryInputs(files,context,strings=sharedString
   }
   for(const t of tables.filter(t=>t.kind==='remark')){
    const c=t.cols,notes=(context.shares||[]).filter(r=>r.active),used=new Set();
+   const exact=(name,phone,note)=>JSON.stringify([String(name).trim(),phoneKey(phone),String(note).trim()]);
+   const removed=new Set();
+   if(context.route_key&&Array.isArray(context.shares)&&c.notes){
+    for(const r of context.remark_removals||[]){
+     if(r.route_key!==context.route_key||!r.customer_name||!phoneKey(r.phone)||!r.content)continue;
+     removed.add(exact(r.customer_name,r.phone,r.content));
+     if(r.phone_display)removed.add(exact(r.customer_name,r.phone_display,r.content));
+    }
+   }
    for(const b of t.blocks){
-    const k=identity(readRow(b.first,c.name,strings),readRow(b.first,c.phone,strings));
-    const d=notes.find(r=>identity(r.customer_name,r.phone_display||r.phone)===k);
-    if(d){set(b.first,{[c.name]:d.customer_name,[c.phone]:d.phone_display||d.phone,[c.notes]:d.content});used.add(d);stats.remarks++;}
+    const row=b.first,read=col=>readRow(row,col,strings);
+    const name=read(c.name),phone=read(c.phone),key=identity(name,phone);
+    const d=key&&notes.find(r=>identity(r.customer_name,r.phone_display||r.phone)===key);
+    if(d){set(row,{[c.name]:d.customer_name,[c.phone]:d.phone_display||d.phone,[c.notes]:d.content});used.add(d);stats.remarks++;}
+    else if(c.notes&&removed.has(exact(name,phone,read(c.notes)))&&
+      [c.name,c.phone,c.notes].every(col=>!/<f(?:\s|\/?>)/.test(row.cells.get(col)||''))){
+     // Keep form numbers, formulas and any cells outside the three imported fields.
+     set(row,{[c.name]:'',[c.phone]:'',[c.notes]:''});
+    }
    }
    for(const d of notes.filter(r=>!used.has(r))){
     const fields={[c.no]:d.source_no,[c.name]:d.customer_name,[c.phone]:d.phone_display||d.phone,[c.notes]:d.content};
