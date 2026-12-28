@@ -26,7 +26,7 @@ function sharedStrings(files                            )           {
   return out;
 }
 
-function workbookSheetPath(
+export function workbookSheetPath(
   files                            ,
   targetName        ,
 )                {

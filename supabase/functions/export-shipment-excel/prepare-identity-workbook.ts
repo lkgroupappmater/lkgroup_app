@@ -1,5 +1,6 @@
 import {strFromU8,strToU8,Unzip} from 'npm:fflate@0.8.2';
-import {applyCustomerIdWorkbook} from './customer-id-workbook.mjs';
+import {applyCustomerIdWorkbook,sheetPath} from './customer-id-workbook.mjs';
+import {augmentCanonicalRegistry} from './canonical-recipient-registry.mjs';
 import {formatDeliveryNumbers} from './delivery-number-format.mjs';
 import {restoreSharedFormulaMasters,captureSharedFormulaMasters} from './workbook-integrity.mjs';
 import {copySharedDeliveryLayout,deliverySheetIndex} from './shared-delivery-layout.mjs';
@@ -11,7 +12,7 @@ import {repairApprovedWorkbookFonts} from './approved-font-repair.mjs';
 // This internal context travels only between authenticated server requests.
 // It is removed before the finished workbook is ever stored or downloaded.
 export const IDENTITY_CONTEXT_ENTRY='_lk_internal_identity_context.json';
-export async function prepareIdentityWorkbook(files:Record<string,Uint8Array>,routeKey:string,downloadDeliveryLayout?:(path:string)=>Promise<Uint8Array>){
+export async function prepareIdentityWorkbook(files:Record<string,Uint8Array>,routeKey:string,downloadDeliveryLayout?:(path:string)=>Promise<Uint8Array>,voyage?:string){
  const bytes=files[IDENTITY_CONTEXT_ENTRY];
  if(!bytes)throw new Error('Excel identity context is missing.');
  const data=JSON.parse(strFromU8(bytes));delete files[IDENTITY_CONTEXT_ENTRY];
@@ -43,6 +44,9 @@ export async function prepareIdentityWorkbook(files:Record<string,Uint8Array>,ro
   }
  }
     const identityResult=applyCustomerIdWorkbook(files,identityContext,{prefix:receiptPrefix,shipments:enrichedShipments,base:isBaseRefresh,preserveSharedMasters:false,managedDelivery:['kr_la_sea','kr_la_air'].includes(routeKey),preserveDeliveryLayout:!!deliveryLayout});
+    if(isBaseRefresh && voyage==='V00'){
+      augmentCanonicalRegistry(files,identityContext.customers,sheetPath);
+    }
     if(['kr_la_sea','kr_la_air'].includes(routeKey)){
      repairApprovedWorkbookFonts(files,'',{force:true,onlyDelivery:true});
      refreshDeliveryStyleGuard(files);
