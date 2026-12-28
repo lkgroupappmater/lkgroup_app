@@ -11,6 +11,7 @@ import {rewriteWorksheetRows,worksheetRowEntries,worksheetMetadata} from './work
 import { applyUnknownPrefixZones } from './unknown-zone.mjs';
 import { applyCustomerIdWorkbook, ID_WORKBOOK_VERSION } from './customer-id-workbook.mjs';
 import { canReadBaseForExport } from './validated-base.mjs';
+import {recoverConcurrentBaseDownload} from './concurrent-base-download.mjs';
 import {EXCEL_SHARED_COMPATIBILITY_VERSION,normalizeExcelSharedFormulas} from './excel-shared-compatibility.mjs';
 import {captureSharedFormulaMasters,restoreSharedFormulaMasters,recoverDeliverySelectorMasters,validateWorkbookFormulas} from './workbook-integrity.mjs';
 import { receiptOrderFormulas, fixedDiscountFormulas } from './receipt-order.mjs';
@@ -2630,7 +2631,20 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
         p_integrity:{...integrity,stored_download_verified:true},p_actor:authData.user.id,
       });
       if (baseUpdateError || !updatedBase) {
-        await admin.storage.from('shipment-excel-templates').remove([basePath]);
+        // A lost RPC response may follow a successful commit. Delete only a
+        // definitively rejected candidate, never a potentially active BASE.
+        const conflict=baseUpdateError?.message;
+        if(conflict==='BASE_INPUT_CHANGED_RETRY' || conflict==='BASE_UPLOAD_CHANGED_RETRY'){
+          await admin.storage.from('shipment-excel-templates').remove([basePath]);
+          await admin.storage.from('shipment-excel-exports').remove([exportPath]);
+        }
+        if(conflict==='BASE_UPLOAD_CHANGED_RETRY'){
+          const winner=await recoverConcurrentBaseDownload(admin,{route:routeKey,year:shipmentYear,voyage,fileName:outputFileName,
+            revision:baseRevision,previousPath:baseTemplate.storage_path,version:ID_WORKBOOK_VERSION,exporterRevision,
+            period,expected:integrity,conflict:baseUpdateError});
+          return json(200,{ok:true,file_name:outputFileName,automation_version:ID_WORKBOOK_VERSION,...winner,
+            shipment_count:0,mode:'validated-current-base',template_source:'base'});
+        }
         throw baseUpdateError ?? new Error('BASE가 다른 작업에서 변경되었습니다. 최신 목록에서 다시 다운로드하세요.');
       }
     }
