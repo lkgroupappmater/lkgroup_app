@@ -1,6 +1,7 @@
 import {receiptReviewInputs,receiptReviewFormulas,registeredPhoneListMatch} from './receipt-review-cells.mjs';
 import {applyReceiptReviewFormatting} from './receipt-review-format.mjs';
 import {attachCustomerChoices} from './customer-validation.mjs';
+import {writeSharedBaseInputs} from './shared-base-inputs.mjs';
 import {isCombinedDeliverySheet} from './base-rule-sections.mjs';
 import {deliverySheetIndex} from './shared-delivery-layout.mjs';
 import {discountPhoneTokens} from './discount-matching.mjs';
@@ -73,15 +74,19 @@ function hideColumns(text,start,end,visible=false){
  const replacement='<cols>'+pieces.sort((a,b)=>a.lo-b.lo).map(x=>x.xml).join('')+'</cols>';return cols?text.replace(/<cols>[\s\S]*?<\/cols>/,replacement):text.replace('<sheetData>',replacement+'<sheetData>');
 }
 function put(row,ref,value){const re=new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*?(?:\\/>|>[\\s\\S]*?<\\/c>)`);const found=row.match(re);const replacement=cell(ref,value,found?.[0].match(/\bs="(\d+)"/)?.[1]??'');return found?row.replace(re,()=>replacement):row.replace('</row>',replacement+'</row>');}
-function newSheet(files,name,rows,{widths=[],inputColumns=[],hiddenColumns=[],filterRef}={}){
+function ensureSheetPart(files,name){
  let path=sheetPath(files,name),wb=txt(files['xl/workbook.xml']),rels=txt(files['xl/_rels/workbook.xml.rels']),types=txt(files['[Content_Types].xml']);
- if(!path){let id=1;while(files[`xl/worksheets/sheet${id}.xml`])id++;path=`xl/worksheets/sheet${id}.xml`;const relId=`rIdCustomer${id}`;
+ if(!path){let id=1;while(files[`xl/worksheets/sheet${id}.xml`])id++;path=`xl/worksheets/sheet${id}.xml`;let rid=id;while(new RegExp('\\bId="rIdCustomer'+rid+'"').test(rels))rid++;const relId=`rIdCustomer${rid}`;
   const sheetId=1+Math.max(0,...[...wb.matchAll(/\bsheetId="(\d+)"/g)].map(m=>Number(m[1])));
   wb=wb.replace('</sheets>',`<sheet name="${xml(name)}" sheetId="${sheetId}" r:id="${relId}"/></sheets>`);
   rels=rels.replace('</Relationships>',`<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${id}.xml"/></Relationships>`);
   types=types.replace('</Types>',`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`);
   files['xl/workbook.xml']=bytes(wb);files['xl/_rels/workbook.xml.rels']=bytes(rels);files['[Content_Types].xml']=bytes(types);
  }
+ return path;
+}
+function newSheet(files,name,rows,{widths=[],inputColumns=[],hiddenColumns=[],filterRef}={}){
+ const path=ensureSheetPart(files,name);
  const last=Math.max(6,rows.length),columns=Math.max(...rows.map(r=>r.length));
  filterRef??=`A5:${col(columns-1)}${last}`;
  const firstVisible=Array.from({length:columns},(_,i)=>i).find(i=>!hiddenColumns.includes(i+1))??0;
@@ -354,9 +359,9 @@ function connectSpotStatements(files,tables,strings,prefix,legacy=false,lookupLa
 
 // Legacy regional templates put the customer tables on one worksheet. Work
 // with the authored header columns and retain every other cell and alternative.
-export function refreshCombinedDeliveryInputs(files,context,strings=sharedStrings(files)){
+export function refreshCombinedDeliveryInputs(files,context,strings=sharedStrings(files),managedPath){
  const stats={matched:0,added:0,remarks:0,sheets:0};
- const combined=deliverySheetIndex(files).filter(s=>isCombinedDeliverySheet(s.name)&&files[s.path]);
+ const combined=deliverySheetIndex(files).filter(s=>s.path!==managedPath&&isCombinedDeliverySheet(s.name)&&files[s.path]);
  if(!combined.length)return stats;
  const norm=v=>String(v??'').toLowerCase().replace(/[\s,·ㆍ._/()\-]+/g,'');
  const kindOf=v=>/명세서선공[유개]고객|statementsharecustomer/.test(v)?'remark':
@@ -498,12 +503,12 @@ export function refreshCombinedDeliveryInputs(files,context,strings=sharedString
 }
 
 // Refresh existing input tables only; their pricing/Remark formulas stay intact.
-function refreshPolicyInputs(files,context,strings){
+function refreshPolicyInputs(files,context,strings,managedRemarkPath){
  const rowsOf=text=>[...text.matchAll(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g)].map(m=>({n:Number(m[1]),xml:m[0]}));
  const read=(row,c)=>readRow(row,c,strings);
  if(Array.isArray(context.shares)){
   const path=sheetPath(files,'Remark 및 특이사항')||sheetPath(files,'명세서 선공유');
-  if(path){const text=txt(files[path]),physical=rowsOf(text),active=context.shares.filter(d=>d.active).sort((a,b)=>a.source_no-b.source_no||a.id-b.id),body=physical.filter(r=>r.n>=3&&r.n<=800);
+  if(path&&path!==managedRemarkPath){const text=txt(files[path]),physical=rowsOf(text),active=context.shares.filter(d=>d.active).sort((a,b)=>a.source_no-b.source_no||a.id-b.id),body=physical.filter(r=>r.n>=3&&r.n<=800);
    if(active.length>body.length)throw Error('Remark 입력 공간이 부족합니다.');
    const replacements=new Map();for(let i=0;i<body.length;i++){const r=body[i],d=active[i];if(!d&&!['A','B','C','D'].some(c=>read(r,c)))continue;replacements.set(r.n,patchRow(r.xml,r.n,d?{A:i+1,B:d.customer_name,C:d.phone_display||d.phone,D:d.content}:{A:'',B:'',C:'',D:''}));}
    files[path]=bytes(text.replace(/<row\b[^>]*\br="(\d+)"[^>]*>[\s\S]*?<\/row>/g,(row,n)=>replacements.get(Number(n))||row));
@@ -567,8 +572,9 @@ export function applyCustomerIdWorkbook(files,context,{prefix='LKS',shipments=[]
 }
 function applyCustomerIdWorkbookContent(files,context,{prefix='LKS',shipments=[],base=false,managedDelivery=false,preserveDeliveryLayout=false}={}){
  const strings=sharedStrings(files),cargoPath=sheetPath(files,'물품 입고 내역'),deliveryRefs=new Map(),deliveryRefFormulas=new Map();
- refreshPolicyInputs(files,context,strings);
- const combinedInputs=base?refreshCombinedDeliveryInputs(files,context,strings):null;
+ const sharedInputs=writeSharedBaseInputs(files,context,{base,ensureSheetPart,cell,cellValue,strings});
+ refreshPolicyInputs(files,context,strings,sharedInputs.remark);
+ const combinedInputs=base?refreshCombinedDeliveryInputs(files,context,strings,sharedInputs.delivery):null;
  // Refresh only editable delivery input columns, keeping existing calculation,
  // address-selection, validation and print sections intact.
  for(const [name,type,tag] of [['지방배송','province','L'],['시내배송','city','C']]){
