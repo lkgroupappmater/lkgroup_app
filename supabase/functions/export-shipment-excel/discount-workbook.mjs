@@ -1,4 +1,5 @@
 import {discountWorkbookSource,DISCOUNT_MATCH_VERSION} from './discount-matching.mjs';
+import {renderDiscountHelper} from './discount-helper-bytes.mjs';
 import {rewriteWorksheetRows} from './worksheet-rows.mjs';
 const enc=new TextEncoder(),dec=new TextDecoder(),text=b=>dec.decode(b),bytes=s=>enc.encode(s);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -122,7 +123,7 @@ function installSheet(files,xml){
   types=types.replace('</Types>',`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`);
   files['xl/workbook.xml']=bytes(wb);files['xl/_rels/workbook.xml.rels']=bytes(rels);files['[Content_Types].xml']=bytes(types);
  }
- files[path]=bytes(xml);return path;
+ files[path]=typeof xml==='string'?bytes(xml):xml;return path;
 }
 const REBUILD_ENTRY='_lk_internal_discount_rebuild.json';
 // The generated helper is recreated from visible input cells at finalization.
@@ -145,7 +146,7 @@ export function stageDiscountHelperRebuild(files){
  files[path]=bytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>');
  files[REBUILD_ENTRY]=bytes(JSON.stringify({version:1,path}));return true;
 }
-export function applyDiscountMatching(files){
+export function applyDiscountMatching(files,{boundedHelper=false}={}){
  const staged=files[REBUILD_ENTRY]?JSON.parse(text(files[REBUILD_ENTRY])):null;
  if(staged&&(staged.version!==1||!/^xl\/worksheets\/[^/]+\.xml$/.test(staged.path||'')))throw Error('Invalid discount rebuild context');
  const inapplicable=()=>{if(staged)throw Error('Required discount helper rebuild was not completed');return {version:DISCOUNT_MATCH_VERSION,applicable:false};};
@@ -175,14 +176,19 @@ export function applyDiscountMatching(files){
   for(const f of Object.values(formulas))if(f.replaceAll(rowToken,String(end)).length>8192)throw Error('Discount formula exceeds Excel limit');
   const render=columns=>columns.map(c=>cell(`${c}${rowToken}`,formulas[c],['A','B','C','D','J','K','L','M','N','S'].includes(c)?'':0,['O','P','Q','R'].includes(c))).join('');
   const sourceTemplate=render(sourceColumns),cargoTemplate=render(cargoColumns);
+ let bounded,helperXml;
+ if(boundedHelper){
+  bounded=renderDiscountHelper(end,cargoLast,sourceTemplate,cargoTemplate,rowToken,validateDiscountWorksheet);
+ }else{
  for(let r=1;r<=end;r++){
   // Excel repair reports removed formula/shared-formula records in this part.
   // Do not hand-serialize shared masters and dependent cells here. Every cell
   // carries its complete formula with an explicit, correctly typed cache.
   helper.push(`<row r="${r}">${(r>=3&&r<=256?sourceTemplate:'').replaceAll(rowToken,String(r))}${(r>=6&&r<=cargoLast?cargoTemplate:'').replaceAll(rowToken,String(r))}</row>`);
  }
- const helperXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:S${end}"/><sheetData>${helper.join('')}</sheetData></worksheet>`;
- const path=installSheet(files,helperXml);
+ helperXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:S${end}"/><sheetData>${helper.join('')}</sheetData></worksheet>`;
+ }
+ const path=installSheet(files,bounded?bounded.data:helperXml);
  if(staged&&path!==staged.path)throw Error('Discount rebuild target changed');
  // Formula references are relative by cargo row. Existing styles, print areas,
  // delivery matching, customer IDs, notes, discount rates and VBA are untouched.
@@ -210,8 +216,11 @@ export function applyDiscountMatching(files){
   workbook=next<0?workbook.replace('</workbook>',calculation+'</workbook>'):workbook.slice(0,next)+calculation+workbook.slice(next);
  }
  files['xl/workbook.xml']=bytes(workbook);
- const changed=!originalHelper||text(originalHelper)!==helperXml||cargoChanged||workbook!==beforeWorkbook;
- const validation=validateDiscountWorksheet(helperXml);
+ const sameHelper=originalHelper&&(bounded?
+   originalHelper.length===bounded.data.length&&originalHelper.every((v,i)=>v===bounded.data[i]):
+   text(originalHelper)===helperXml);
+ const changed=!sameHelper||cargoChanged||workbook!==beforeWorkbook;
+ const validation=bounded?bounded.validation:validateDiscountWorksheet(helperXml);
  delete files[REBUILD_ENTRY];
  return {version:DISCOUNT_MATCH_VERSION,applicable:true,changed,cargoRows:cargoRows.length,helper:path,...validation};
 }

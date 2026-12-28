@@ -11,7 +11,7 @@ export function createWorkbookIdentityHandler({url,serviceKey,Unzip,Zip,ZipPassT
   const metadata=exportMetadata(req.url);if(!metadata)return json(400,{error:'Invalid Excel output metadata.'});
   try{
    const files=await unzipWorkbook(new Uint8Array(await req.arrayBuffer()),{Unzip});
-   const preparedRules=await prepareIdentityWorkbook(files,metadata.route);
+   const preparedRules=await prepareIdentityWorkbook(files,metadata.route,metadata.voyage);
    const deliveryLayout=preparedRules && 'deliveryLayout' in preparedRules ? preparedRules.deliveryLayout : preparedRules;
    if(files['_lk_internal_identity_context.json']||files['_lk_internal_delivery_layout.xlsm'])throw new Error('Internal Excel context was not consumed.');
    const prepared=await zipWorkbook(files,{Zip,ZipPassThrough});

@@ -51,7 +51,16 @@ export async function unzipWorkbook(data, { Unzip, filter = () => true }) {
 // Standard ZIP method 8, using the runtime's native DEFLATE compressor.
 // fflate owns CRCs, local headers, data descriptors and the central directory.
 // Inject its constructors so the same writer is testable without a Deno import.
-export async function zipWorkbook(files, { Zip, ZipPassThrough }) {
+// The final Sea stages consume their workbook after all semantic checks.
+// A generator releases each original part after its CRC has been calculated.
+function* takeWorkbookParts(files) {
+  for(const name of Object.keys(files)) {
+    const bytes=files[name];
+    delete files[name];
+    yield [name,bytes];
+  }
+}
+export async function zipWorkbook(files, { Zip, ZipPassThrough }, {consume=false}={}) {
   const chunks = [];
   let total = 0;
   let failure;
@@ -64,8 +73,16 @@ export async function zipWorkbook(files, { Zip, ZipPassThrough }) {
   });
   try {
     // Sequential compression bounds memory on the small Edge worker.
-    for (const [name, data] of Object.entries(files)) {
-      const stream = new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    for (const [name, data] of (consume?takeWorkbookParts(files):Object.entries(files))) {
+      // The Sea stages own these bytes. Feed bounded views to the native
+      // compressor instead of making a Blob snapshot of an entire worksheet.
+      let offset=0;
+      const source=consume?new ReadableStream({pull(controller){
+        if(offset===data.byteLength){controller.close();return;}
+        const end=Math.min(offset+131072,data.byteLength);
+        controller.enqueue(data.subarray(offset,end));offset=end;
+      }}):new Blob([data]).stream();
+      const stream = source.pipeThrough(new CompressionStream('deflate-raw'));
       const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
       const entry = new ZipPassThrough(name);
       entry.compression = 8;
@@ -87,3 +104,4 @@ export async function zipWorkbook(files, { Zip, ZipPassThrough }) {
     throw error;
   }
 }
+

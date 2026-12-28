@@ -1,3 +1,4 @@
+import {Buffer} from 'node:buffer';
 // Formatting is part of the uploaded template, not a recalculated business value.
 // This manifest travels only between the existing authenticated export stages.
 import {captureStatementNotices} from './statement-notice-format.mjs';
@@ -42,6 +43,23 @@ function header(xml,sheetName){
  }
  return {cells,rows,cols,merges:xml.match(/<mergeCells\b[^>]*?(?:\/>|>[\s\S]*?<\/mergeCells>)/)?.[0]||''};
 }
+function verifiedHeader(data,sheetName,bounded){
+ if(!bounded || data.byteLength<2*1024*1024)return header(text(data),sheetName);
+ // The input range and column definitions are at the front of a worksheet.
+ // Preserve the complete merge block from the tail, wherever it appears.
+ const b=Buffer.from(data.buffer,data.byteOffset,data.byteLength);
+ const head=text(b.subarray(0,Math.min(b.length,262144)));
+ if(!/<row\b[^>]*\br="(?:[6-9]|[1-9]\d+)"[^>]*>/.test(head) || (head.includes('<cols')&&!head.includes('</cols>')))return header(text(data),sheetName);
+ const result=header(head,sheetName);
+ const start=b.indexOf('<mergeCells');
+ if(start<0){result.merges='';return result;}
+ const openEnd=b.indexOf('>',start);
+ if(openEnd<0)return header(text(data),sheetName);
+ const close=b[openEnd-1]===47?openEnd+1:b.indexOf('</mergeCells>',openEnd+1);
+ if(close<0)return header(text(data),sheetName);
+ const end=b[openEnd-1]===47?close:close+13;
+ result.merges=text(b.subarray(start,end));return result;
+}
 const helpers=new Set(['고객 ID','명세서 번호 관리','배송 매칭 확인','신규 고객 ID','명세서 고객 ID 연결','지방배송','시내배송','_LK_Discount_Identity']);
 function captureRichText(files,paths){
  const shared=sharedRichText(files),out=[];
@@ -79,7 +97,7 @@ function captureDeliveryFonts(files){
  }
  return {fonts,sheets,alignments};
 }
-export function assertTemplateStyles(files,before){
+export function assertTemplateStyles(files,before,{boundedHeaders=false}={}){
  if(![TEMPLATE_STYLE_VERSION,'2026-11-22.delivery-font-preservation-v3','2026-11-21.template-rich-text-v2','2026-11-18.template-style-preservation-v1'].includes(before?.version))throw Error('Invalid Excel template style manifest');
  const after=styleTables(text(files['xl/styles.xml']));
  if(before.theme!==text(files['xl/theme/theme1.xml']))throw Error('Excel template theme changed');
@@ -91,7 +109,7 @@ export function assertTemplateStyles(files,before){
   // intentionally rebuilt, and is not part of the user's visible template.
   if(s.name==='_LK_Discount_Identity')continue;
   if(!files[s.path])throw Error(`Excel template sheet missing: ${s.name}`);
-  const current=header(text(files[s.path]),s.name);
+  const current=verifiedHeader(files[s.path],s.name,boundedHeaders);
   for(const [ref,id] of Object.entries(s.cells)){
    if(current.cells[ref]!==id)throw Error(`Excel template formatting changed: ${s.name}!${ref}`);
    if(!after.cellXfs[id])throw Error(`Unknown Excel cell style: ${s.name}!${ref}`);
@@ -157,9 +175,9 @@ export function beginTemplateStyleGuard(files,{headerRepair,approvedFonts,notice
  if(files[STYLE_CONTEXT_ENTRY])throw Error('Reserved Excel template style manifest already exists');
  files[STYLE_CONTEXT_ENTRY]=enc.encode(JSON.stringify({...captureTemplateStyles(files),noticeRepairs,...(headerRepair?{headerRepair}:{}),...(approvedFonts?{approvedFonts}:{})}));
 }
-export function finishTemplateStyleGuard(files){
+export function finishTemplateStyleGuard(files,options){
  if(!files[STYLE_CONTEXT_ENTRY])throw Error('Excel template style preservation was not initialized');
  const before=JSON.parse(text(files[STYLE_CONTEXT_ENTRY]));
- const report=assertTemplateStyles(files,before);delete files[STYLE_CONTEXT_ENTRY];return report;
+ const report=assertTemplateStyles(files,before,options);delete files[STYLE_CONTEXT_ENTRY];return report;
 }
 

@@ -13,5 +13,5 @@ const downloadDeliveryLayout=async(path:string)=>{
 
 Deno.serve(createWorkbookIdentityHandler({
  url,serviceKey,Unzip,Zip,ZipPassThrough,
- prepareIdentityWorkbook:(files,route)=>prepareIdentityWorkbook(files,route,downloadDeliveryLayout),
+ prepareIdentityWorkbook:(files,route,voyage)=>prepareIdentityWorkbook(files,route,downloadDeliveryLayout,voyage),
 }));

@@ -11,6 +11,7 @@ import {rewriteWorksheetRows,worksheetRowEntries,worksheetMetadata} from './work
 import { applyUnknownPrefixZones } from './unknown-zone.mjs';
 import { applyCustomerIdWorkbook, ID_WORKBOOK_VERSION } from './customer-id-workbook.mjs';
 import { canReadBaseForExport } from './validated-base.mjs';
+import {recoverConcurrentBaseDownload,exportBaseDuringVersionCheck} from './concurrent-base-download.mjs';
 import {EXCEL_SHARED_COMPATIBILITY_VERSION,normalizeExcelSharedFormulas} from './excel-shared-compatibility.mjs';
 import {captureSharedFormulaMasters,restoreSharedFormulaMasters,recoverDeliverySelectorMasters,validateWorkbookFormulas} from './workbook-integrity.mjs';
 import { receiptOrderFormulas, fixedDiscountFormulas } from './receipt-order.mjs';
@@ -2162,7 +2163,7 @@ Deno.serve(async (req) => {
     if(isBaseRefresh&&profile.role!=='admin')return json(403,{error:'BASE 최신화는 관리자 권한이 필요합니다.'});
     let baseRevision:number|null=null, baseSync:any=null;
     if(isBaseRefresh){
-      const {data:sync,error:syncError}=await admin.from('excel_base_sync_state').select('revision,completed_revision,status').eq('route_key',routeKey).single();
+      const {data:sync,error:syncError}=await admin.from('excel_base_sync_state').select('route_key,revision,completed_revision,status,exporter_revision').eq('route_key',routeKey).single();
       if(syncError)throw syncError;baseRevision=sync.revision;baseSync=sync;
     }
 
@@ -2189,10 +2190,18 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
 
     const { data: baseTemplate, error: baseTemplateError } = await admin
       .from('shipment_excel_base_templates')
-      .select('route_key,route_label,file_name,storage_path,prefer_for_export,policy_summary,updated_at')
+      .select('route_key,active,route_label,file_name,storage_path,prefer_for_export,policy_summary,updated_at')
       .eq('route_key', routeKey).eq('active', true).maybeSingle();
     if (baseTemplateError) throw baseTemplateError;
     const canReadBase=(state:any)=>canReadBaseForExport(baseTemplate,state,ID_WORKBOOK_VERSION,null,workerRequest,EXCEL_SHARED_COMPATIBILITY_VERSION);
+    if(isBaseRefresh && !workerRequest && routeKey==='kr_la_sea' && baseTemplate && baseSync?.status!=='ready'){
+      const current=await exportBaseDuringVersionCheck(admin,{route:routeKey,year:shipmentYear,voyage,fileName:baseTemplate.file_name,
+        worker:workerRequest,revision:baseRevision,version:ID_WORKBOOK_VERSION,exporterRevision,period,
+        versions:{shared:EXCEL_SHARED_COMPATIBILITY_VERSION,package:WORKBOOK_PACKAGE_VERSION,freight:FREIGHT_MINIMUM_VERSION,
+          discount:DISCOUNT_MATCH_VERSION,fonts:APPROVED_FONT_VERSION,seaPresentation:'2026-12-28.sea-original-fonts-v1'}},baseTemplate,baseSync);
+      if(current)return json(200,{ok:true,file_name:baseTemplate.file_name,automation_version:ID_WORKBOOK_VERSION,...current,
+        shipment_count:0,mode:'validated-current-base',template_source:'base'});
+    }
     if(isBaseRefresh&&canReadBase(baseSync)){
       const {data:blob,error:downloadError}=await admin.storage.from('shipment-excel-templates').download(baseTemplate.storage_path);
       if(downloadError||!blob)throw downloadError??new Error('검증된 BASE 다운로드 실패');
@@ -2468,7 +2477,8 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
     stageDiscountHelperRebuild(files);
     inlineRichTextStrings(files);
     const headerRepair=repairApprovedTemplateHeaders(files,String(template.storage_path));
-    const approvedFonts=repairApprovedWorkbookFonts(files,String(template.updated_at??template.uploaded_at),{force:['kr_la_sea','kr_la_air'].includes(routeKey)});
+    const boundedSeaBase=isBaseRefresh && routeKey==='kr_la_sea' && templateSource==='base' && baseTemplate?.policy_summary?.integrity?.stored_download_verified===true;
+    const approvedFonts=repairApprovedWorkbookFonts(files,String(template.updated_at??template.uploaded_at),{force:['kr_la_sea','kr_la_air'].includes(routeKey),boundedHeaders:boundedSeaBase});
     const noticeRepairs=repairStatementNotices(files,styleTables(strFromU8(files['xl/styles.xml'])),useBase&&routeKey==='kr_la_sea');
     beginTemplateStyleGuard(files,{headerRepair,noticeRepairs,approvedFonts:approvedFonts??{version:APPROVED_FONT_VERSION,applicable:false}});
     if(headerRepair)console.log('[EXCEL] approved header formats restored',JSON.stringify(headerRepair));
@@ -2630,7 +2640,20 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
         p_integrity:{...integrity,stored_download_verified:true},p_actor:authData.user.id,
       });
       if (baseUpdateError || !updatedBase) {
-        await admin.storage.from('shipment-excel-templates').remove([basePath]);
+        // A lost RPC response may follow a successful commit. Delete only a
+        // definitively rejected candidate, never a potentially active BASE.
+        const conflict=baseUpdateError?.message;
+        if(conflict==='BASE_INPUT_CHANGED_RETRY' || conflict==='BASE_UPLOAD_CHANGED_RETRY'){
+          await admin.storage.from('shipment-excel-templates').remove([basePath]);
+          await admin.storage.from('shipment-excel-exports').remove([exportPath]);
+        }
+        if(conflict==='BASE_UPLOAD_CHANGED_RETRY'){
+          const winner=await recoverConcurrentBaseDownload(admin,{route:routeKey,year:shipmentYear,voyage,fileName:outputFileName,
+            revision:baseRevision,previousPath:baseTemplate.storage_path,version:ID_WORKBOOK_VERSION,exporterRevision,
+            period,expected:integrity,conflict:baseUpdateError});
+          return json(200,{ok:true,file_name:outputFileName,automation_version:ID_WORKBOOK_VERSION,...winner,
+            shipment_count:0,mode:'validated-current-base',template_source:'base'});
+        }
         throw baseUpdateError ?? new Error('BASE가 다른 작업에서 변경되었습니다. 최신 목록에서 다시 다운로드하세요.');
       }
     }

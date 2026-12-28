@@ -10,7 +10,7 @@ export function exportMetadata(requestUrl){
     !name||/[\/\\\u0000-\u001f]/.test(name)||!/^.+\.xls[mx]$/.test(name))return null;
  return {route,year,voyage,name};
 }
-export function createWorkbookFinalizer({url,serviceKey,createClient,Unzip,Zip,ZipPassThrough,finalizeWorkbook,reportError=console.error}){
+export function createWorkbookFinalizer({url,serviceKey,createClient,Unzip,Zip,ZipPassThrough,finalizeWorkbook,finishSeaWorkbook,request=fetch,reportError=console.error}){
  return async req=>{
   if(req.method!=='POST')return json(405,{error:'Method not allowed'});
   if(!url||!serviceKey)return json(500,{error:'Excel finalizer configuration is missing.'});
@@ -20,10 +20,19 @@ export function createWorkbookFinalizer({url,serviceKey,createClient,Unzip,Zip,Z
   const admin=createClient(url,serviceKey,{auth:{persistSession:false,autoRefreshToken:false}}),bucket=admin.storage.from('shipment-excel-exports');
   let storedPath;
   try{
-   const files=await unzipWorkbook(new Uint8Array(await req.arrayBuffer()),{Unzip});
-   if(files['_lk_internal_identity_context.json']||files['_lk_internal_delivery_layout.xlsm'])throw new Error('Excel identity preparation was not completed.');
-   const integrity=finalizeWorkbook(files,metadata);
-   const encoded=await zipWorkbook(files,{Zip,ZipPassThrough});
+   const splitSea=!!finishSeaWorkbook&&route==='kr_la_sea'&&voyage==='V00';
+   let input=req;
+   if(splitSea){
+    const endpoint=new URL('/functions/v1/prepare-sea-base-formulas',url);
+    for(const [key,value] of Object.entries({route,year,voyage,file_name:name}))endpoint.searchParams.set(key,value);
+    input=await request(endpoint,{method:'POST',headers:{Authorization:'Bearer '+serviceKey,apikey:serviceKey,
+      'Content-Type':'application/octet-stream'},body:await req.arrayBuffer(),signal:AbortSignal.timeout(45000)});
+    if(!input.ok||input.headers.get('content-type')!=='application/octet-stream')throw Error('해상 BASE 수식 검증 단계 실패 ('+input.status+')');
+   }
+   const files=await unzipWorkbook(new Uint8Array(await input.arrayBuffer()),{Unzip});
+   if((!splitSea&&files['_lk_internal_checked_sea_formulas.json'])||files['_lk_internal_identity_context.json']||files['_lk_internal_delivery_layout.xlsm'])throw new Error('Excel identity preparation was not completed.');
+   const integrity=splitSea?finishSeaWorkbook(files,metadata):finalizeWorkbook(files,metadata);
+   const encoded=await zipWorkbook(files,{Zip,ZipPassThrough},{consume:splitSea});
    const stamp=new Date().toISOString().replace(/[:.]/g,'-');
    const path=`${route}/${year}/${voyage}/${stamp}_${name}`;
    const saved=await bucket.upload(path,encoded,{upsert:false,contentType:name.endsWith('.xlsm')?'application/vnd.ms-excel.sheet.macroEnabled.12':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
