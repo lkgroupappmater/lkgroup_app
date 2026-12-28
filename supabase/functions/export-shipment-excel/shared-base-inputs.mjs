@@ -121,11 +121,17 @@ export function writeSharedBaseInputs(files,context,{base,ensureSheetPart,cell,c
  // apply it to another user-authored form that happened to reuse its name.
  const originalRemark=sheets.find(s=>s.name===remarks||s.name==='명세서 선공유');
  if(originalRemark&&!paths.remark&&Array.isArray(context.shares)){
-  const header=rowsOf(text(files[originalRemark.path])).find(r=>Number(r[1])===2)?.[0]||'';
-  const fields=new Map(cellsOf(header).map(([tag,c])=>[c,cellValue(tag,strings).toLowerCase().replace(/[\s._]/g,'')]));
-  if(!['name','이름','성명','고객명','수령인','customername'].includes(fields.get('B'))||
-     !['tel','phone','전화','전화번호','연락처','phonenumber'].includes(fields.get('C'))||
-     !['content','내용','remark','remarks','비고','메모'].includes(fields.get('D'))){
+  const rows=rowsOf(text(files[originalRemark.path]));
+  const fieldsAt=n=>new Map(cellsOf(rows.find(r=>Number(r[1])===n)?.[0]||'').map(([tag,c])=>[c,String(cellValue(tag,strings)).trim()]));
+  const fields=new Map([...fieldsAt(2)].map(([c,v])=>[c,v.toLowerCase().replace(/[\s._]/g,'')]));
+  const titled=['name','이름','성명','고객명','수령인','customername'].includes(fields.get('B'))&&
+   ['tel','phone','전화','전화번호','연락처','phonenumber'].includes(fields.get('C'))&&
+   ['content','내용','remark','remarks','비고','메모'].includes(fields.get('D'));
+  // The earlier exported form sometimes starts directly with record 1 at A3:D3.
+  const record=fieldsAt(3);
+  const legacy=!['B','C','D'].some(c=>fields.get(c))&&/^\d+$/.test(record.get('A')||'')&&
+   !!record.get('B')&&(record.get('C')||'').replace(/\D/g,'').length>=4&&!!record.get('D');
+  if(!titled&&!legacy){
    throw Error('기존 '+originalRemark.name+' 시트의 B2 고객명, C2 연락처, D2 내용 제목을 확인해 주세요.');
   }
  }
