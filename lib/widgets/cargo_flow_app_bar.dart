@@ -148,6 +148,9 @@ class _LanguageFlagButton extends StatelessWidget {
     required this.onChanged,
   });
 
+  String _displayCode(AppLanguage language) =>
+      language == AppLanguage.lao ? 'LA' : language.code.toUpperCase();
+
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<AppLanguage>(
@@ -164,7 +167,7 @@ class _LanguageFlagButton extends StatelessWidget {
               Text(language.flag, style: const TextStyle(fontSize: 23)),
               const SizedBox(width: 10),
               Text(
-                language.label,
+                '${_displayCode(language)}  ${language.label}',
                 style: TextStyle(
                   color: selected ? AppColors.tealAccent : AppColors.white,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
@@ -180,9 +183,22 @@ class _LanguageFlagButton extends StatelessWidget {
         );
       }).toList(),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-        child:
-            Text(selectedLanguage.flag, style: const TextStyle(fontSize: 26)),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(selectedLanguage.flag, style: const TextStyle(fontSize: 24)),
+            const SizedBox(width: 3),
+            Text(
+              _displayCode(selectedLanguage),
+              style: const TextStyle(
+                color: AppColors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
