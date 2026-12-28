@@ -1081,6 +1081,12 @@ class ExcelImportService {
 
         final blockPayAdvance = firstNonEmpty('pay_in_advance');
         final isCityBySection = section.type == 'city';
+        // Keep the numbered BASE row when the entire address block was cleared.
+        final keepEmptyBaseRow =
+            legacyLocations != null &&
+            customerName.isNotEmpty &&
+            firstNonEmpty('local_company').isEmpty &&
+            firstNonEmpty('destination').isEmpty;
 
         final candidates =
             <({
@@ -1100,7 +1106,11 @@ class ExcelImportService {
           final rawPaidBy = valueAt(row, col('paid_by'));
           final notes = valueAt(row, col('notes'));
 
-          if (localCompany.isEmpty && destination.isEmpty) continue;
+          if (localCompany.isEmpty &&
+              destination.isEmpty &&
+              !(keepEmptyBaseRow && rr == block.rowIndexes.first)) {
+            continue;
+          }
 
           final rowStyle = styles[rr] ?? const _DeliveryRowStyle();
           final rowText = row.join(' ').toLowerCase();
