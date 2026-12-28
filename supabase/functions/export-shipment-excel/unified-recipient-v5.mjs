@@ -1,3 +1,4 @@
+import {updateChoiceSource} from './receipt-choice-display.mjs';
 const edits = [
  [
   "one",
@@ -41,15 +42,20 @@ export function upgradeUnifiedRecipientProject(projectBytes,api){
   const e=c.entries.find(v=>v.name==='ThisWorkbook'), cache=c.entries.find(v=>v.name==='_VBA_PROJECT');
   if(!e||e.data?.[0]!==1||cache?.data?.length!==7||c.entries.some(v=>(v.name.startsWith('__SRP_')&&v.size)||/signature/i.test(v.name)))return unchanged('unsupported');
   let src=binaryString(api.decompressVba(e.data));
-  if(src.includes("' LK_UNIFIED_RECIPIENT_V5\r\n") && src.includes('Private Function LKUOwner('))return unchanged('already-v5');
-  if(!src.includes("' LK_PARTIAL_RECIPIENT_V4\r\n") || !src.includes('If LKPAccept(Sh, Target) Then Exit Sub'))return unchanged('unsupported');
-  for(const [kind,from,to,value] of edits){
-    const begin=src.indexOf(from);
-    if(begin<0||src.indexOf(from,begin+from.length)!==-1)return unchanged('unsupported');
-    const end=kind==='block'?src.indexOf(to,begin+from.length):begin+from.length;
-    if(end<0)return unchanged('unsupported');
-    src=src.slice(0,begin)+(kind==='block'?value:to)+src.slice(end);
+  const wasUnified=src.includes("' LK_UNIFIED_RECIPIENT_V5\r\n") && src.includes('Private Function LKUOwner(');
+  if(!wasUnified){
+    if(!src.includes("' LK_PARTIAL_RECIPIENT_V4\r\n") || !src.includes('If LKPAccept(Sh, Target) Then Exit Sub'))return unchanged('unsupported');
+    for(const [kind,from,to,value] of edits){
+      const begin=src.indexOf(from);
+      if(begin<0||src.indexOf(from,begin+from.length)!==-1)return unchanged('unsupported');
+      const end=kind==='block'?src.indexOf(to,begin+from.length):begin+from.length;
+      if(end<0)return unchanged('unsupported');
+      src=src.slice(0,begin)+(kind==='block'?value:to)+src.slice(end);
+    }
   }
+  const display=updateChoiceSource(src);
+  if(wasUnified && display.source===src)return {...unchanged('already-v5'),choice_display:display.installed};
+  src=display.source;
   const preserved=c.entries.filter(v=>v.type===2&&v!==e).map(v=>[v.name,v.data.slice()]);
   e.data=api.compressVba(Uint8Array.from(src,ch=>ch.charCodeAt(0)));
   const project=api.writeCompound(c), actual=api.readCompound(project);
@@ -57,5 +63,5 @@ export function upgradeUnifiedRecipientProject(projectBytes,api){
   for(const [name,data] of preserved)
     if(!equal(actual.entries.find(v=>v.name===name).data,data))throw Error('Altered independent VBA stream');
   if(binaryString(api.decompressVba(actual.entries.find(v=>v.name==='ThisWorkbook').data))!==src)throw Error('VBA source did not roundtrip');
-  return {project,changed:true,state:'upgraded-v4-to-v5'};
+  return {project,changed:true,state:wasUnified?'already-v5':'upgraded-v4-to-v5',choice_display:display.installed};
 }
