@@ -1,3 +1,4 @@
+import {widenReceiptChoices,CHOICE_COLUMN_WIDTH} from './receipt-choice-display.mjs';
 // The export handler supplies the authenticated route and voyage. Archived
 // voyages retain their uploaded project and their original presentation.
 import {readCompound,writeCompound,decompressVba,compressVba} from './statement-macros.mjs';
@@ -27,5 +28,15 @@ export function prepareReceiptBaseWorkbook(files,metadata){
    {project:partial.project,changed:false,state:knownPartial?'canonical-registry-absent':partial.state};
  if(macro.changed||partial.changed||unified.changed)files[projectPath]=unified.project;
  const presentation=metadata.route==='kr_la_sea'?repairSeaReferencePresentation(files,metadata.route):null;
- return {version:3,receipt_paste:macro.state,partial_recipient:partial.state,unified_recipient:unified.state,...(canonical?{canonical_registry:canonical}:{}),...(presentation?{presentation}:{})};
+ let choiceDisplay=null;
+ if(unified.choice_display){
+   const receiptPath=workbookSheetPath(files,'물품 입고 내역');
+   if(receiptPath){
+     const original=new TextDecoder().decode(files[receiptPath]);
+     const widened=widenReceiptChoices(original);
+     if(widened!==original)files[receiptPath]=new TextEncoder().encode(widened);
+     choiceDisplay={version:1,min_column_width:CHOICE_COLUMN_WIDTH};
+   }
+ }
+ return {version:3,...(choiceDisplay?{choice_display:choiceDisplay}:{}),receipt_paste:macro.state,partial_recipient:partial.state,unified_recipient:unified.state,...(canonical?{canonical_registry:canonical}:{}),...(presentation?{presentation}:{})};
 }
