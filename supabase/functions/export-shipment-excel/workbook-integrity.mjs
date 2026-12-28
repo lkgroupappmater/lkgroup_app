@@ -1,5 +1,6 @@
 // Keep shared-formula groups valid when an editable cell replaces their master.
 // OOXML CellFormula: https://learn.microsoft.com/dotnet/api/documentformat.openxml.spreadsheet.cellformula
+import {Buffer} from 'node:buffer';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const decode=s=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&apos;',"'").replaceAll('&amp;','&');
 const encode=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
@@ -79,12 +80,23 @@ export function recoverDeliverySelectorMasters(files,sheetPath){
   if(replacements.size)files[path]=enc.encode(replaceMasters(xml,replacements));
  }return repaired;
 }
-export function validateWorkbookFormulas(files){
+// Slice immediately after a complete XML cell. The existing parser and the
+// worksheet-wide duplicate/group checks still inspect the same cells.
+function* boundedCells(data){
+ const bytes=Buffer.from(data.buffer,data.byteOffset,data.byteLength);
+ for(let from=0;from<bytes.length;){
+  const closer=bytes.indexOf('</c>',from+131072);
+  const end=closer<0?bytes.length:closer+4;
+  yield* cells(dec.decode(bytes.subarray(from,end)));
+  from=end;
+ }
+}
+export function validateWorkbookFormulas(files,{bounded=false}={}){
  let sheetCount=0,formulaCount=0,sharedGroupCount=0;
  for(const [path,data] of Object.entries(files)){
   if(!/^xl\/worksheets\/[^/]+\.xml$/.test(path))continue;sheetCount++;
-  const xml=dec.decode(data),seen=new Set(),groups=new Map();
-  for(const m of cells(xml)){
+  const seen=new Set(),groups=new Map();
+  for(const m of (bounded && data.byteLength>2*1024*1024?boundedCells(data):cells(dec.decode(data)))){
    const ref=attr(m[0].slice(0,m[0].indexOf('>')+1),'r');if(seen.has(ref))throw Error(`${path}: duplicate cell ${ref}`);seen.add(ref);
    // Read small formula/cache tags in one pass. Decoding every shared formula
    // and scanning the full worksheet again is unnecessary for validation and
