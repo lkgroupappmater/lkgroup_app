@@ -16,23 +16,25 @@ class IntakeFile {
 // Each photo draft owns its own choice. Preserve printed and manual carriers,
 // but allow a number-only suggestion to follow a corrected tracking number.
 class WaybillCarrierChoice {
-  WaybillCarrierChoice.fromScan(Map<String, dynamic> row)
-      : carrier = '${row['carrier'] ?? ''}',
+  WaybillCarrierChoice.fromScan(Map<String, dynamic> row, {
+    this.detect = DomesticTrackingService.detectCarrier,
+  }) : carrier = '${row['carrier'] ?? ''}',
         _conflict = row['barcode_conflict'] == true {
     final number = '${row['tracking_number'] ?? ''}';
     final fromNumber = '${row['carrier_text'] ?? ''}'.trim().isEmpty &&
         row['decoded_barcode'] == number &&
-        DomesticTrackingService.detectCarrier(number) == carrier;
+        detect(number) == carrier;
     _locked = carrier.isNotEmpty && !fromNumber;
   }
 
+  final String? Function(String) detect;
   String carrier;
   final bool _conflict;
   bool _locked = false;
 
   void changeNumber(String number) {
     if (!_locked && !_conflict) {
-      carrier = DomesticTrackingService.detectCarrier(number) ?? '';
+      carrier = detect(number) ?? '';
     }
   }
 
