@@ -1,3 +1,4 @@
+import '../services/carrier_connections.dart';
 import 'package:flutter/material.dart';
 import '../core/app_language.dart';
 import '../core/waybill_intake_text.dart';
@@ -14,8 +15,8 @@ class WaybillIntakeScreen extends StatefulWidget {
   State<WaybillIntakeScreen> createState() => _WaybillIntakeScreenState();
 }
 class _IntakeDraft {
-  _IntakeDraft(Map<String,dynamic> row, this.fileIndex, this.fileId, this.photo, this.candidates, this.target, this.kind, this.service)
-    : number=TextEditingController(text:'${row['tracking_number']??''}'), name=TextEditingController(text:'${row['receiver_name']??''}'), phone=TextEditingController(text:'${row['receiver_phone']??''}'), choice=WaybillCarrierChoice.fromScan(row), note='${row['note']??''}';
+  _IntakeDraft(Map<String,dynamic> row, this.fileIndex, this.fileId, this.photo, this.candidates, this.target, this.kind, this.service, String? Function(String) detect)
+    : number=TextEditingController(text:'${row['tracking_number']??''}'), name=TextEditingController(text:'${row['receiver_name']??''}'), phone=TextEditingController(text:'${row['receiver_phone']??''}'), choice=WaybillCarrierChoice.fromScan(row, detect: detect), note='${row['note']??''}';
   final TextEditingController number,name,phone;
   final int fileIndex;
   final String fileId;
@@ -27,7 +28,7 @@ class _IntakeDraft {
   bool confirmed=false,reference=false;
   void dispose(){number.dispose();name.dispose();phone.dispose();}
 }
-class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
+class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> with CarrierCatalogState {
   String? _owner,_message;
   bool _busy=false;
   Map<String,dynamic>? _batch,_fixed;
@@ -38,6 +39,15 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
   String t(String key)=>intakeText(widget.language,key);
   bool get valid=>mounted&&DomesticTrackingService.currentUserId==_owner;
   String error(Object e)=>t(e is DomesticTrackingException?e.code:'error');
+  @override
+  void carrierCatalogChanged() {
+    for (final d in _drafts) {
+      final previous = d.carrier;
+      d.choice.changeNumber(d.number.text);
+      if (previous != d.carrier || !_ready(d)) d.confirmed = false;
+    }
+  }
+
   @override
   void initState(){super.initState();_owner=DomesticTrackingService.currentUserId;_fixed=widget.fixedLink;if(widget.files.isNotEmpty)WidgetsBinding.instance.addPostFrameCallback((_)=>_start(widget.files));}
   @override
@@ -80,6 +90,18 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
       final r=await WaybillIntakeService.call('scan',{'batch_id':_batch!['batch_id'],'file_id':id,'force_rescan':rescan});found=r['waybills'] as List;photo='${r['photo_url']}';
     }catch(e){note=error(e);if(_uploaded.contains(id)){try{final r=await WaybillIntakeService.call('verify',{'batch_id':_batch!['batch_id'],'file_id':id});photo='${r['photo_url']}';}catch(_){}}}
     if(!valid)return;
+    if (_uploaded.contains(id)) {
+      await initialCarrierCatalog;
+      if (!valid) return;
+      found = await CarrierConnections.review(
+        catalog: carrierCatalog,
+        uploaded: _uploaded.contains(id),
+        batchId: '${_batch!['batch_id']}',
+        fileId: id,
+        scanned: found,
+      );
+      if (!valid) return;
+    }
     // A failed retry must not discard numbers the operator has typed.
     if (rescan && found.isEmpty) {
       for (final draft in _drafts.where((d) => d.fileIndex == i)) {
@@ -98,7 +120,7 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
       }catch(e){if ('${w['note'] ?? ''}'.isEmpty) w['note']=error(e);}
       final exact=candidates.where((c)=>c['exact']==true).toList();
       final target=_fixed!=null?'0':exact.length==1?'${candidates.indexOf(exact.single)}':'';
-      next.add(_IntakeDraft(w,i,id,photo,candidates,target,'${_fixed?['delivery_kind']??'province'}','${_fixed?['service_kind']??'domestic'}'));
+      next.add(_IntakeDraft(w,i,id,photo,candidates,target,'${_fixed?['delivery_kind']??'province'}','${_fixed?['service_kind']??'domestic'}',(number)=>carrierCatalog.detect(number)));
     }
     if(!valid){for(final d in next){d.dispose();}return;}
     final old=_drafts.where((d)=>d.fileIndex==i).toList();_drafts.removeWhere((d)=>d.fileIndex==i);_drafts.addAll(next);
@@ -109,14 +131,17 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
     setState(()=>_busy=true);try{final r=await WaybillIntakeService.call('candidates',{'receiver_name':d.name.text,'receiver_phone':d.phone.text});if(valid){d.candidates=(r['candidates'] as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();d.target='';d.confirmed=false;}}
     catch(e){if(valid)_message=error(e);}finally{if(mounted)setState(()=>_busy=false);}
   }
-  bool _ready(_IntakeDraft d)=>d.reference?d.target.isNotEmpty&&d.target!='separate':d.target.isNotEmpty&&(d.carrier!='ANS'||RegExp(r'^\d{13}$').hasMatch(d.number.text.replaceAll(RegExp(r'\s'),'')))&&DomesticTrackingService.carriers.containsKey(d.carrier)&&RegExp(r'^[A-Z0-9][A-Z0-9-]{5,39}$').hasMatch(d.number.text.replaceAll(RegExp(r'\s'),'').toUpperCase())&&(d.target!='separate'||(d.name.text.trim().isNotEmpty&&d.phone.text.trim().isNotEmpty));
+  bool _ready(_IntakeDraft d)=>d.reference?d.target.isNotEmpty&&d.target!='separate':d.target.isNotEmpty&&carrierCatalog.accepts(d.carrier,d.number.text)&&RegExp(r'^[A-Z0-9][A-Z0-9-]{5,39}$').hasMatch(d.number.text.replaceAll(RegExp(r'\s'),'').toUpperCase())&&(d.target!='separate'||(d.name.text.trim().isNotEmpty&&d.phone.text.trim().isNotEmpty));
   Future<void> _save() async {
     if(_busy)return;
     if(_drafts.isEmpty||_drafts.length>50||_drafts.any((d)=>!d.confirmed||!_ready(d))){setState(()=>_message=t('REVIEW_REQUIRED'));return;}
     setState(()=>_busy=true);
     try{
       final entries=_drafts.map((d)=>{...(d.target=='separate'?{'link_scope':'standalone'}:d.candidates[int.parse(d.target)]),'is_reference_photo':d.reference,'carrier':d.reference?null:d.carrier,'tracking_number':d.reference?null:d.number.text.replaceAll(RegExp(r'\s'),'').toUpperCase(),'receiver_name':d.name.text,'receiver_phone':d.phone.text,'delivery_kind':d.kind,'service_kind':d.service,'file_ids':[d.fileId],'confirmed':true}).toList();
-      final r=await WaybillIntakeService.call('commit',{'batch_id':_batch!['batch_id'],'entries':entries});
+      final body = <String, dynamic>{'batch_id': _batch!['batch_id'], 'entries': entries};
+      final r = carrierCatalog.needsCarrierCommit(entries)
+          ? await CarrierConnections.waybills('commit', body)
+          : await WaybillIntakeService.call('commit', body);
       if(valid)Navigator.pop(context,r);
     }catch(e){if(valid)setState(()=>_message=error(e));}finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -130,10 +155,10 @@ class _WaybillIntakeScreenState extends State<WaybillIntakeScreen> {
         if(d.target=='separate')d.target='';
       }
     })),
-    if(!d.reference&&d.carrier=='ANS')Text(t('ansNumberHelp')),
+    if(!d.reference&&d.carrier=='ANS'&&!carrierCatalog.learned('ANS',d.number.text))Text(t('ansNumberHelp')),
     if(!d.reference) ...[
     TextFormField(controller:d.number,enabled:!_busy,maxLength:40,decoration:InputDecoration(labelText:t('tracking')),onChanged:(number)=>setState((){d.choice.changeNumber(number);d.confirmed=false;})),
-    DropdownButtonFormField<String>(key:ValueKey('carrier-${identityHashCode(d)}-${d.carrier}'),initialValue:d.carrier,isExpanded:true,decoration:InputDecoration(labelText:t('carrier')),items:[DropdownMenuItem(value:'',child:Text(t('selectCarrier'))),...DomesticTrackingService.carriers.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value)))],onChanged:_busy?null:(v)=>setState((){d.choice.choose(v);d.confirmed=false;})),
+    DropdownButtonFormField<String>(key:ValueKey('carrier-${identityHashCode(d)}-${d.carrier}'),initialValue:d.carrier,isExpanded:true,decoration:InputDecoration(labelText:t('carrier')),items:[DropdownMenuItem(value:'',child:Text(t('selectCarrier'))),...carrierCatalog.choices(d.carrier).entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value)))],onChanged:_busy?null:(v)=>setState((){d.choice.choose(v);d.confirmed=false;})),
     TextFormField(controller:d.name,readOnly:_fixed!=null,enabled:!_busy,maxLength:160,decoration:InputDecoration(labelText:t('receiver')),onChanged:(_)=>setState((){d.confirmed=false;d.target='';})),
     TextFormField(controller:d.phone,readOnly:_fixed!=null,enabled:!_busy,maxLength:40,decoration:InputDecoration(labelText:t('phone')),onChanged:(_)=>setState((){d.confirmed=false;d.target='';})),
     ],

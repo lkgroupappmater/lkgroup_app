@@ -1,3 +1,5 @@
+import '../core/carrier_connections_text.dart';
+import 'carrier_connections_screen.dart';
 import '../services/shared_ui_text_service.dart';
 import '../services/shared_purchase_workspace.dart';
 import 'domestic_tracking_screen.dart';
@@ -320,6 +322,15 @@ class _ManagementMenuScreenState extends State<ManagementMenuScreen> with Shared
           'page': ExchangeRateScreen(language: widget.language),
         },
       ]);
+    }
+
+    if (_isAdmin) {
+      items.add({
+        'label': connectionText(widget.language, 'title'),
+        'compactLabel': true,
+        'icon': Icons.local_shipping_outlined,
+        'page': CarrierConnectionsScreen(user: user, language: widget.language),
+      });
     }
 
     return Material(

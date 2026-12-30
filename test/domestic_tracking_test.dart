@@ -1,3 +1,7 @@
+import 'package:lkgroup_app/core/carrier_connections_text.dart';
+import 'package:lkgroup_app/screens/carrier_connections_screen.dart';
+import 'package:lkgroup_app/services/carrier_connection_form.dart';
+import 'package:lkgroup_app/services/carrier_connections.dart';
 import 'package:lkgroup_app/screens/waybill_intake_screen.dart';
 import 'package:lkgroup_app/services/waybill_intake_service.dart';
 import 'dart:async';
@@ -13,6 +17,243 @@ import 'package:lkgroup_app/models/app_user.dart';
 import 'package:lkgroup_app/services/shipment_filter_options_service.dart';
 
 void main() {
+  group('carrier connections', () {
+    Map<String, dynamic> row(String code, List<String> patterns, {bool active = true}) =>
+        {'code': code, 'name': 'Service $code', 'active': active, 'patterns': patterns};
+
+    test('only changes affecting recognition trigger optional review', () {
+      expect(CarrierCatalog.fallback.needsReview, isFalse);
+      expect(CarrierCatalog.fromRows([row('HAL', [])]).needsReview, isFalse);
+      for (final item in [
+        row('NEW', []),
+        row('HAL', [r'^HL[0-9]{8}$']),
+        row('ANS', [], active: false),
+        {...row('JT', []), 'customized': true},
+      ]) {
+        expect(CarrierCatalog.fromRows([item]).needsReview, isTrue);
+      }
+    });
+
+    test('review uses only existing LK identifiers and keeps the initial result on failure', () async {
+      final original = [{'carrier': 'HAL'}];
+      final reviewed = [{'carrier': 'NEW'}];
+      final changed = CarrierCatalog.fromRows([row('NEW', [])]);
+      final calls = <Map<String, dynamic>>[];
+      Future<List<dynamic>> review(
+        CarrierCatalog catalog, {
+        bool uploaded = true,
+        bool failedScan = false,
+        List<dynamic>? results,
+      }) => CarrierConnections.review(
+        catalog: catalog,
+        uploaded: uploaded,
+        batchId: 'batch',
+        fileId: 'file',
+        scanned: failedScan ? [] : original,
+        request: (action, body) async {
+          calls.add({'action': action, ...body});
+          if (results == null) throw const DomesticTrackingException('REQUEST_FAILED');
+          return {'waybills': results};
+        },
+      );
+      expect(await review(CarrierCatalog.fallback), same(original));
+      expect(await review(changed, uploaded: false), same(original));
+      expect(calls, isEmpty);
+      expect(await review(changed), same(original));
+      expect(await review(changed, results: []), same(original));
+      expect(await review(changed, results: reviewed), same(reviewed));
+      expect(await review(changed, results: reviewed, failedScan: true), same(reviewed));
+      expect(calls, hasLength(4));
+      for (final call in calls) {
+        expect(call, {'action': 'review', 'batch_id': 'batch', 'file_id': 'file'});
+      }
+    });
+
+    test('custom and nonstandard ANS batches commit atomically on the carrier route', () {
+      final catalog = CarrierCatalog.fromRows([
+        row('NEW', []), row('HAL', []), row('ANS', [r'^AX[0-9]{8}$']),
+      ]);
+      final standard = <Map<String, dynamic>>[
+        {'carrier': 'HAL', 'tracking_number': 'VTE12345678901'},
+        {'carrier': 'ANS', 'tracking_number': '8261234567890'},
+        {'is_reference_photo': true, 'carrier': 'NEW'},
+      ];
+      expect(catalog.needsCarrierCommit(standard), isFalse);
+      expect(catalog.needsCarrierCommit([
+        ...standard, {'carrier': 'NEW', 'tracking_number': 'ZX123456'},
+      ]), isTrue);
+      expect(catalog.needsCarrierCommit([
+        ...standard, {'carrier': 'ANS', 'tracking_number': 'ax 12345678'},
+      ]), isTrue);
+      expect(catalog.needsCarrierCommit([
+        {'carrier': 'ANS', 'tracking_number': '1234'},
+      ]), isFalse);
+    });
+
+    test('every sample screen explains the supported barcode and manual fallback', () {
+      for (final language in AppLanguage.values) {
+        expect(connectionText(language, 'sampleHelp'), contains('Code 128'));
+        expect(connectionText(language, 'scanFailure'), contains('Code 128'));
+        expect(connectionText(language, 'aiNotice'), contains('OpenAI API'));
+        expect(connectionText(language, 'aiScan'), contains('AI'));
+      }
+    });
+
+    test('barcode and optional AI each send one sample request and parse reviewed fields', () async {
+      final actions = <String>[];
+      Future<Map<String, dynamic>> request(String action, Map<String, dynamic> body) async {
+        actions.add(action);
+        expect(body, {'carrier': 'NEW', 'mime_type': 'image/jpeg', 'image_base64': 'AQID'});
+        return {
+          'samples': [
+            {'number': 'zx 123456', 'brand': ' New    Express '},
+            {'number': 'ZX123456', 'brand': 'Duplicate'},
+            {'number': 'ZX223456', 'brand': '<unsafe>'},
+            {'number': 'ZX323456', 'brand': 'Label 1234567'},
+            {'number': 'ZX423456', 'brand': 'ຂົນສົ່ງ'},
+            {'number': '2026-01-01', 'brand': 'Date'},
+          ],
+        };
+      }
+      final image = base64Decode('AQID');
+      final local = await submitCarrierSample(
+        image, 'NEW', CarrierSampleMode.barcode, request: request,
+      );
+      expect(actions, ['sample_scan']);
+      expect(local.every((row) => row['brand'] == ''), isTrue);
+      final ai = await submitCarrierSample(
+        image, 'NEW', CarrierSampleMode.ai, request: request,
+      );
+      expect(actions, ['sample_scan', 'sample_ocr']);
+      expect(ai, hasLength(4));
+      expect(ai.first, {'number': 'ZX123456', 'brand': 'New Express'});
+      expect(ai[1]['brand'], isEmpty);
+      expect(ai[2]['brand'], isEmpty);
+      expect(ai[3]['brand'], 'ຂົນສົ່ງ');
+    });
+
+    test('a failed barcode scan never retries using the AI option', () async {
+      final actions = <String>[];
+      await expectLater(submitCarrierSample(
+        base64Decode('AQID'), 'NEW', CarrierSampleMode.barcode,
+        request: (action, _) async {
+          actions.add(action);
+          throw const DomesticTrackingException('INVALID_IMAGE');
+        },
+      ), throwsA(isA<DomesticTrackingException>()));
+      expect(actions, ['sample_scan']);
+    });
+
+    test('new and updated formats complement built-ins without ambiguous suggestions', () {
+      final catalog = CarrierCatalog.fromRows([
+        row('ANS', [r'^AX[0-9]{7}-[0-9]{2}$']),
+        row('HAL', []),
+        row('NEW', [r'^ZX[0-9]{6}$', r'^VTE[0-9]{11}$']),
+        row('SECOND', [r'^ZX[0-9]{6}$', r'^703[0-9]{7}$']),
+        row('OLD', [r'^703[0-9]{7}$'], active: false),
+      ]);
+      expect(catalog.detect('ax 1234567-89'), 'ANS');
+      expect(catalog.detect('8261234567890'), 'ANS');
+      expect(catalog.accepts('ANS', 'AX1234567-89'), isTrue);
+      expect(catalog.accepts('ANS', '123456'), isFalse);
+      expect(catalog.detect('ZX123456'), isNull);
+      expect(catalog.detect('VTE12345678901'), isNull);
+      expect(catalog.detect('7031234567'), 'SECOND');
+      expect(catalog.choices('').containsKey('OLD'), isFalse);
+      expect(catalog.choices('OLD')['OLD'], 'Service OLD');
+      expect(catalog.choices('', history: true)['OLD'], 'Service OLD');
+      expect(catalog.accepts('OLD', '7031234567'), isFalse);
+      expect(CarrierCatalog.fallback.choices('NEW')['NEW'], 'NEW');
+      expect(CarrierCatalog.fromRows([]).detect('VTE12345678901'), 'HAL');
+    });
+
+    test('untrusted format strings, dates and phone numbers never trigger a suggestion', () {
+      final catalog = CarrierCatalog.fromRows([
+        row('NEW', [r'^([A-Z]+)+$', r'^.*$', r'^ZX[0-9]{41}$',
+          r'^ZX[0-9]{2,8}$', r'^020[0-9]{8}$']),
+      ]);
+      expect(catalog.detect('ZX123456'), isNull);
+      expect(catalog.detect('02000000000'), isNull);
+      expect(CarrierCatalog.validSample('2026-01-01'), isFalse);
+      expect(CarrierCatalog.validSample('ABCDEF'), isFalse);
+    });
+
+    test('correcting an OCR draft respects manual, printed and conflicting carriers', () {
+      final catalog = CarrierCatalog.fromRows([
+        row('NEW', [r'^ZX[0-9]{6}$']),
+        row('HAL', []),
+      ]);
+      final draft = WaybillCarrierChoice.fromScan({
+        'tracking_number': 'ZX123456', 'decoded_barcode': 'ZX123456', 'carrier': 'NEW',
+      }, detect: catalog.detect);
+      draft.changeNumber('VTE12345678901');
+      expect(draft.carrier, 'HAL');
+      draft.choose('NEW');
+      draft.changeNumber('VTE12345678901');
+      expect(draft.carrier, 'NEW');
+      final printed = WaybillCarrierChoice.fromScan(
+        {'carrier': 'HAL', 'carrier_text': 'HAL'}, detect: catalog.detect,
+      );
+      printed.changeNumber('ZX123456');
+      expect(printed.carrier, 'HAL');
+      final ambiguous = WaybillCarrierChoice.fromScan(
+        {'barcode_conflict': true}, detect: catalog.detect,
+      );
+      ambiguous.changeNumber('ZX123456');
+      expect(ambiguous.carrier, isEmpty);
+    });
+
+    test('save sends reviewed samples and version, key is write-only', () {
+      final form = CarrierConnectionForm.fromRow({
+        'code': 'NEW', 'name': 'New', 'version': 7, 'has_key': true,
+        'config': {
+          'enabled': true, 'endpoint': 'https://example.com/api',
+          'auth': 'header', 'status_map': {'D': 'delivered'},
+        },
+        'samples': [{'number': 'zx 123456', 'brand': 'New'}],
+      });
+      final saved = form.payload();
+      expect(saved['version'], 7);
+      expect(saved['config']['status_map']['D'], 'delivered');
+      expect(saved['config']['number_field'], 'tracking_number');
+      expect(saved['samples'][0]['number'], 'ZX123456');
+      expect(saved.containsKey('api_key'), isFalse);
+      final updated = form.payload(key: 'example-only');
+      expect(updated['api_key'], 'example-only');
+      expect(updated['config'].containsKey('api_key'), isFalse);
+      expect(form.payload().containsKey('api_key'), isFalse);
+      form.enabled = false;
+      form.clearKey = true;
+      final removed = form.payload(key: 'example-only');
+      expect(removed['clear_key'], isTrue);
+      expect(removed.containsKey('api_key'), isFalse);
+      form.samples.add({'number': 'ZX123456'});
+      expect(() => form.payload(), throwsA(isA<DomesticTrackingException>()
+          .having((e) => e.code, 'code', 'DUPLICATE_SAMPLE')));
+    });
+
+    test('all carrier settings have Korean, English and Lao labels', () {
+      for (final value in connectionWords.values) {
+        expect(value.length, AppLanguage.values.length);
+        expect(value.every((v) => v.trim().isNotEmpty), isTrue);
+      }
+      for (final key in carrierApiFields.keys) {
+        expect(connectionWords.containsKey(key), isTrue);
+      }
+    });
+
+    testWidgets('staff and signed-out admin cannot open settings directly', (tester) async {
+      for (final role in [UserRole.staff, UserRole.admin]) {
+        await tester.pumpWidget(MaterialApp(home: CarrierConnectionsScreen(
+          user: AppUser(id: 'fixture', role: role), language: AppLanguage.english,
+        )));
+        await tester.pump();
+        expect(find.text(connectionText(AppLanguage.english, 'FORBIDDEN')), findsOneWidget);
+        expect(find.byKey(const Key('carrier-api-key')), findsNothing);
+      }
+    });
+  });
+
   Future<void> choose(WidgetTester tester, String value) async {
     final dropdown = tester.widgetList<DropdownButton<String>>(find.byType(DropdownButton<String>))
       .firstWhere((w) => w.items!.any((item) => item.value == value));

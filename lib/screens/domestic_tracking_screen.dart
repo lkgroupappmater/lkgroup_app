@@ -1,3 +1,4 @@
+import '../services/carrier_connections.dart';
 import '../core/cargo_result_recipient.dart';
 import '../core/shipment_period_labels.dart';
 import 'waybill_intake_screen.dart';
@@ -87,7 +88,7 @@ class _DomesticTrackingSession extends StatefulWidget {
   State<_DomesticTrackingSession> createState() => _DomesticTrackingScreenState();
 }
 
-class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with SharedUiTextState {
+class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with SharedUiTextState, CarrierCatalogState {
   final _number = TextEditingController();
   final _contactName = TextEditingController();
   final _contactPhone = TextEditingController();
@@ -353,7 +354,7 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
                 decoration: InputDecoration(labelText: t('carrier')),
                 items: [
                   DropdownMenuItem(value: '', child: Text(t('all'))),
-                  ...DomesticTrackingService.carriers.entries.map(
+                  ...carrierCatalog.choices(_carrier, history: true).entries.map(
                     (e) => DropdownMenuItem(value: e.key, child: Text(e.value)),
                   ),
                 ],
@@ -885,7 +886,7 @@ class DomesticWaybillEditor extends StatefulWidget {
   State<DomesticWaybillEditor> createState() => _DomesticWaybillEditorState();
 }
 
-class _DomesticWaybillEditorState extends State<DomesticWaybillEditor> with SharedUiTextState {
+class _DomesticWaybillEditorState extends State<DomesticWaybillEditor> with SharedUiTextState, CarrierCatalogState {
   final _form = GlobalKey<FormState>();
   final _number = TextEditingController(), _name = TextEditingController(),
     _phone = TextEditingController(), _cargoQuery = TextEditingController(),
@@ -903,6 +904,15 @@ class _DomesticWaybillEditorState extends State<DomesticWaybillEditor> with Shar
   List<Map<String, dynamic>> _cargoRows = [];
   List<ShipmentBatchOption> _batches = [];
   final List<_WaybillDraft> _extraWaybills = [];
+
+  @override
+  void carrierCatalogChanged() {
+    if (!_carrierChosen) _carrier = carrierCatalog.detect(_number.text) ?? '';
+    for (final draft in _extraWaybills) {
+      if (!draft.chosen) draft.carrier = carrierCatalog.detect(draft.number.text) ?? '';
+    }
+  }
+
   final List<DomesticPhotoSelection> _photos = [];
   bool _picking = false;
   String? _message, _owner;
@@ -1057,11 +1067,11 @@ class _DomesticWaybillEditorState extends State<DomesticWaybillEditor> with Shar
     child: Column(children: [
       TextFormField(controller: draft.number, enabled: !_busy, maxLength: 40, decoration: InputDecoration(labelText: t('tracking')),
         validator: (v) => RegExp(r'^[A-Za-z0-9][A-Za-z0-9\s-]{5,39}$').hasMatch(v?.trim() ?? '') ? null : t('INVALID_TRACKING'),
-        onChanged: (v) => setState(() { if (!draft.chosen) draft.carrier = DomesticTrackingService.detectCarrier(v) ?? ''; })),
+        onChanged: (v) => setState(() { if (!draft.chosen) draft.carrier = carrierCatalog.detect(v) ?? ''; })),
       DropdownButtonFormField<String>(key: ValueKey('extra-${identityHashCode(draft)}-${draft.carrier}'), initialValue: draft.carrier, isExpanded: true,
         decoration: InputDecoration(labelText: t('carrier')),
-        items: [DropdownMenuItem(value: '', child: Text(t('selectCarrier'))), ...DomesticTrackingService.carriers.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))],
-        validator: (v) => (v ?? '').isEmpty ? t('selectCarrier') : null,
+        items: [DropdownMenuItem(value: '', child: Text(t('selectCarrier'))), ...carrierCatalog.choices(draft.carrier).entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))],
+        validator: (v) => !carrierCatalog.active.containsKey(v) ? t('selectCarrier') : null,
         onChanged: _busy ? null : (v) => setState(() { draft.carrier = v!; draft.chosen = v.isNotEmpty; })),
       TextButton.icon(onPressed: _busy ? null : () { setState(() => _extraWaybills.remove(draft)); WidgetsBinding.instance.addPostFrameCallback((_) => draft.number.dispose()); }, icon: const Icon(Icons.remove_circle_outline), label: Text(t('removeWaybill'))),
     ]));
@@ -1133,11 +1143,11 @@ class _DomesticWaybillEditorState extends State<DomesticWaybillEditor> with Shar
       if(!_referencePhotos)...[
       const SizedBox(height: 20), Text(t('stepWaybill'), style: Theme.of(context).textTheme.titleMedium), Text(t('waybillHelp')), const SizedBox(height: 12),
       TextFormField(key: const Key('delivery-tracking-number'), controller: _number, enabled: !_busy, maxLength: 40, decoration: InputDecoration(labelText: t('tracking')),
-        onChanged: (v) => setState(() { if (!_carrierChosen) _carrier = DomesticTrackingService.detectCarrier(v) ?? ''; }),
+        onChanged: (v) => setState(() { if (!_carrierChosen) _carrier = carrierCatalog.detect(v) ?? ''; }),
         validator: (v) => RegExp(r'^[A-Za-z0-9][A-Za-z0-9\s-]{5,39}$').hasMatch(v?.trim() ?? '') ? null : t('INVALID_TRACKING')),
       DropdownButtonFormField<String>(key: ValueKey('carrier-$_carrier'), initialValue: _carrier, isExpanded: true, decoration: InputDecoration(labelText: t('carrier')),
-        items: [DropdownMenuItem(value: '', child: Text(t('selectCarrier'))), ...DomesticTrackingService.carriers.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))],
-        validator: (v) => (v ?? '').isEmpty ? t('selectCarrier') : null,
+        items: [DropdownMenuItem(value: '', child: Text(t('selectCarrier'))), ...carrierCatalog.choices(_carrier).entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))],
+        validator: (v) => (v ?? '').isEmpty || (!carrierCatalog.active.containsKey(v) && v != widget.row?['carrier']) ? t('selectCarrier') : null,
         onChanged: _busy ? null : (v) => setState(() { _carrier = v!; _carrierChosen = v.isNotEmpty; })),
       Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(t('carrierHint'))),
       ..._extraWaybills.map(_extraWaybill),
