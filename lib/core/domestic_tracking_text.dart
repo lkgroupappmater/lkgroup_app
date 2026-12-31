@@ -6,6 +6,7 @@ String domesticText(AppLanguage language, String key) =>
       (domesticWords[key] ?? domesticWords['REQUEST_FAILED']!)[language.index]);
 
 const domesticWords = <String, List<String>>{
+  "portalConfirmed": ["아누씻 이력 수동 반영 시각", "Last manual Anousith import", "ເວລານຳເຂົ້າປະຫວັດ Anousith ດ້ວຍຕົນເອງລ່າສຸດ"],
   "latestEvent": ["최신 진행 상태", "Latest update", "ສະຖານະລ່າສຸດ"],
   "expandHistory": ["자세히 · 전체 이력", "Details · full history", "ລາຍລະອຽດ · ປະຫວັດທັງໝົດ"],
   "collapseHistory": ["접기", "Collapse", "ຫຍໍ້"],

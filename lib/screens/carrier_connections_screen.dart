@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_language.dart';
+import '../core/domestic_tracking_text.dart';
+import '../services/ans_portal.dart';
 import '../core/carrier_connections_text.dart';
 import '../models/app_user.dart';
 import '../services/carrier_connection_form.dart';
@@ -144,6 +147,22 @@ class _ConnectionsState extends State<CarrierConnectionsScreen>
             "${t('samples')} $count · ${t('patterns')} $patterns",
           ].join('\n')),
         ),
+        if (row['code'] == 'ANS')
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              key: const Key('ans-portal-open'),
+              onPressed: _loading ? null : () {
+                if (!allowed) return;
+                Navigator.of(context).push<void>(MaterialPageRoute(
+                  builder: (_) => _AnsPortal(
+                    user: widget.user, language: widget.language,
+                  ),
+                ));
+              },
+              child: Text(t('ansPortal')),
+            ),
+          ),
         if (configured)
           Align(
             alignment: Alignment.centerRight,
@@ -727,6 +746,163 @@ class _EditorState extends State<_CarrierEditor> with SharedUiTextState, _AdminS
           ]),
         ),
       ),
+    );
+  }
+}
+
+class _AnsPortal extends _AdminPage {
+  const _AnsPortal({required super.user, required super.language});
+
+  @override
+  State<_AnsPortal> createState() => _AnsPortalState();
+}
+
+class _AnsPortalState extends State<_AnsPortal> with _AdminState {
+  final _number = TextEditingController();
+  final _copy = TextEditingController();
+  bool _busy = false;
+  String? _message;
+  AnsPortalPreview? _preview;
+
+  @override
+  void revoke() {
+    _number.clear();
+    _copy.clear();
+    _preview = null;
+    super.revoke();
+  }
+
+  @override
+  void dispose() {
+    _number.dispose();
+    _copy.dispose();
+    super.dispose();
+  }
+
+  void _reset(String _) {
+    if (_message == null && _preview == null) return;
+    setState(() {
+      _message = null;
+      _preview = null;
+    });
+  }
+
+  Future<void> _login() async {
+    if (_busy || !allowed) return;
+    _reset('');
+    try {
+      final opened = await launchUrl(
+        Uri.parse('https://app.anousith.express/login'),
+        mode: LaunchMode.externalApplication,
+      );
+      if (opened) return;
+    } catch (_) {
+      // Do not fall back to an editable carrier URL for sign-in.
+    }
+    if (mounted && allowed) setState(() => _message = t('ansOpenFailed'));
+  }
+
+  Future<void> _submit() async {
+    if (_busy || !allowed) return;
+    final preview = _preview;
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      if (preview == null) {
+        final input = AnsPortalInput.fromCopy(_number.text, _copy.text);
+        _copy.text = input.text;
+        final result = await DomesticTrackingService.call('ans_preview', input.body);
+        if (!mounted || !allowed) return;
+        _preview = AnsPortalPreview(input, result);
+      } else {
+        final result = await DomesticTrackingService.call('ans_import', preview.confirm());
+        if (!mounted || !allowed) return;
+        if (result['ok'] != true) throw const DomesticTrackingException('REQUEST_FAILED');
+        _preview = null;
+        _number.clear();
+        _copy.clear();
+        _message = t('ansSaved');
+      }
+    } catch (e) {
+      if (!mounted || !allowed) return;
+      _preview = null;
+      final code = e is DomesticTrackingException ? e.code : 'REQUEST_FAILED';
+      _message = switch (code) {
+        'ACCOUNT_NOT_ACTIVE' => error(const DomesticTrackingException('FORBIDDEN')),
+        'RECORD_CHANGED' || 'REVIEW_REQUIRED' => t('ansChanged'),
+        'INVALID_CARRIER' => t('ansUnavailable'),
+        'NOT_FOUND' => t('ansNotFound'),
+        'INVALID_TRACKING' || 'ANS_NUMBER_MISMATCH' => t('ansBadNumber'),
+        'NO_EVENTS' || 'CARRIER_FORMAT_CHANGED' => t('ansNoHistory'),
+        _ => error(e),
+      };
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _status(String code) => domesticText(widget.language, code);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!allowed) return denied;
+    final preview = _preview;
+    return Scaffold(
+      appBar: AppBar(title: Text(t('ansPortal'))),
+      body: SafeArea(child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(t('ansLoginHelp')),
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: _busy ? null : _login, child: Text(t('ansLogin'))),
+          const Divider(height: 32),
+          Text(t('ansCopyHelp')),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _number, enabled: !_busy,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: t('ansNumber')),
+            onChanged: _reset,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _copy, enabled: !_busy,
+            minLines: 3, maxLines: 6,
+            enableSuggestions: false, autocorrect: false,
+            enableIMEPersonalizedLearning: false, autofillHints: null,
+            decoration: InputDecoration(labelText: t('ansTimeline')),
+            onChanged: _reset,
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          const SizedBox(height: 12),
+          if (_message != null) Text(_message!),
+          if (preview != null) ...[
+            Text('${preview.input.number} · ${_status(preview.status)}',
+                style: Theme.of(context).textTheme.titleMedium),
+            if (preview.route.isNotEmpty) Text(preview.route),
+            Text(_status('timezone'), style: Theme.of(context).textTheme.bodySmall),
+            for (final event in preview.events)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text([
+                  DomesticTrackingService.laoDate(event['occurred_at']),
+                  _status('${event['status']}'),
+                  for (final key in ['location', 'description'])
+                    if ('${event[key] ?? ''}'.trim().isNotEmpty) '${event[key]}',
+                ].join(' · ')),
+              ),
+            Text(t('ansConfirmHelp')),
+          ],
+          const SizedBox(height: 8),
+          FilledButton(
+            key: ValueKey(preview == null ? 'ans-preview' : 'ans-confirm'),
+            onPressed: _busy ? null : _submit,
+            child: Text(t(preview == null ? 'ansPreview' : 'ansConfirm')),
+          ),
+        ]),
+      )),
     );
   }
 }

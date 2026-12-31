@@ -2,6 +2,7 @@ import 'package:lkgroup_app/core/carrier_connections_text.dart';
 import 'package:lkgroup_app/screens/carrier_connections_screen.dart';
 import 'package:lkgroup_app/services/carrier_connection_form.dart';
 import 'package:lkgroup_app/services/carrier_connections.dart';
+import 'package:lkgroup_app/services/ans_portal.dart';
 import 'package:lkgroup_app/screens/waybill_intake_screen.dart';
 import 'package:lkgroup_app/services/waybill_intake_service.dart';
 import 'dart:async';
@@ -232,6 +233,72 @@ void main() {
           .having((e) => e.code, 'code', 'DUPLICATE_SAMPLE')));
     });
 
+    test('Anousith confirmation uses only the reviewed timeline and version', () {
+      const number = '8260000000001';
+      const event = '31/12/2026 09:15 ຮັບພັດສະດຸ';
+      final input = AnsPortalInput.fromCopy(number, [
+        '#1 ເລກບິນ: $number',
+        'ເລກບິນ: $number',
+        'ຈາກ: ສາຂາ A', 'ໂທ: 00000000',
+        'ຄ່າບໍລິການ: 10,000 ກີບ', 'Total 10,000 KIP',
+        'ລາຍລະອຽດສະຖານະ', event,
+      ].join('\n'));
+      expect(input.body, {'tracking_number': number, 'text': '$number\n$event'});
+      const reply = {
+        'id': 'fixture', 'tracking_number': number,
+        'updated_at': '2026-12-31T03:00:00Z',
+        'origin': 'A', 'destination': 'B', 'status': 'accepted',
+        'events': [{'occurred_at': '2026-12-31T02:15:00Z', 'status': 'accepted'}],
+      };
+      final result = AnsPortalPreview(input, reply);
+      expect(result.route, 'A → B');
+      expect(result.confirm(), {
+        ...input.body, 'id': 'fixture', 'updated_at': reply['updated_at'],
+        'confirmed': true,
+      });
+      for (final invalid in [
+        {...reply, 'tracking_number': '8260000000002'},
+        {...reply, 'id': ''},
+        {...reply, 'events': []},
+      ]) {
+        expect(() => AnsPortalPreview(input, invalid),
+            throwsA(isA<DomesticTrackingException>()));
+      }
+    });
+
+    test('Anousith strips contacts and summaries from the Lao portal layout', () {
+      const n = '8260000000001';
+      const history = '24-12-2026, 16:54\nຈັດສົ່ງສຳເລັດແລ້ວ\n'
+          '22-12-2026, 15:44\nກຳລັງຍ້າຍໄປສາຂາປາຍທາງ\n'
+          '22-12-2026, 15:25\nຢູ່ສາຂາຕົ້ນທາງ';
+      final copied = [
+        '#1 ຜົນການຄົ້ນຫາ: $n', 'ແຂວງ ກ', 'ແຂວງ ຂ', 'ສາຂາ ກ', 'ສາຂາ ຂ',
+        'ເລກບິນ:', n, 'ຈາກ: ທົດສອບ', 'ເຖິງ: ທົດສອບ', 'ໂທ: 00000000',
+        'ສາຂາ ຄ', 'ຄ່າບໍລິການ: 10,000 ກີບ', 'Total 10,000 KIP',
+        'ລາຍລະອຽດສະຖານະ', '24-12-2026, 16:54', 'ຈັດສົ່ງສຳເລັດແລ້ວ',
+        'ສົ່ງສຳເລັດ: 6 ມື້ແລ້ວ', '22-12-2026, 15:44', ' ກຳລັງຍ້າຍໄປສາຂາປາຍທາງ',
+        '22-12-2026, 15:25', ' ຢູ່ສາຂາຕົ້ນທາງ', '-', ' ລໍຖ້າສາຂາຮັບເຄື່ອງ', 'ເລີ່ມກວດສອບ',
+      ].join('\r\n');
+      final input = AnsPortalInput.fromCopy(n, copied);
+      expect(input.text, '$n\nສາຂາ ກ\nສາຂາ ຂ\n$history');
+      expect(AnsPortalInput.fromCopy(n, input.text).body, input.body);
+      expect(AnsPortalInput.fromCopy(n, '$n\n$history').text, '$n\n$history');
+      expect(() => AnsPortalInput.fromCopy(n, '$n\n$history\n24-12-2026, 17:00\nໂທ: 00000000'),
+          throwsA(isA<DomesticTrackingException>()));
+    });
+
+    test('Anousith rejects mixed numbers, incomplete or oversized pastes', () {
+      const n = '8260000000001';
+      const timeline = '24-12-2026, 16:54 ຈັດສົ່ງສຳເລັດແລ້ວ';
+      for (final copy in [
+        n, timeline, '8260000000002\n$timeline', '1$n\n$timeline',
+        '$n\n8260000000002\n$timeline', '$n\n$timeline' * 1500,
+      ]) {
+        expect(() => AnsPortalInput.fromCopy(n, copy),
+            throwsA(isA<DomesticTrackingException>()));
+      }
+    });
+
     test('all carrier settings have Korean, English and Lao labels', () {
       for (final value in connectionWords.values) {
         expect(value.length, AppLanguage.values.length);
@@ -250,6 +317,7 @@ void main() {
         await tester.pump();
         expect(find.text(connectionText(AppLanguage.english, 'FORBIDDEN')), findsOneWidget);
         expect(find.byKey(const Key('carrier-api-key')), findsNothing);
+        expect(find.byKey(const Key('ans-portal-open')), findsNothing);
       }
     });
   });
@@ -717,6 +785,17 @@ void main() {
     await tester.tap(find.byKey(const Key('delivery-save')));await tester.pumpAndSettle();
     expect(calls.single['action'],'save');expect(calls.single['statement'],statement);expect(tester.takeException(),isNull);
   });
+  testWidgets('Anousith imports are displayed as manual with a local time', (tester) async {
+    await photoResults(tester, [
+      {...photoRow('imported', []), 'carrier': 'ANS', 'carrier_name': 'Anousith',
+       'tracking_number': '8260000000001', 'integration': 'portal',
+       'synced_at': '2026-12-31T02:15:00Z'},
+    ], manage: true, language: AppLanguage.english);
+    final label = domesticText(AppLanguage.english, 'portalConfirmed');
+    expect(find.text('$label: 2026-12-31 09:15'), findsOneWidget);
+    expect(find.text(domesticText(AppLanguage.english, 'connection')), findsNothing);
+  });
+
   testWidgets('delivery history starts compact and expands chronologically', (tester) async {
     tester.view.physicalSize=const Size(1000,2600);tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
