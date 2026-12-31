@@ -12,7 +12,7 @@ class AnsPortalInput {
     r'^(\d{1,2}[./-]\d{1,2}[./-]20\d{2}'
     r',?\s+\d{1,2}:\d{2}(?::\d{2})?)(?:\s+(.+))?$',
   );
-  static final _branch = RegExp(r'^ສາຂາ [\u0E81-\u0ECF() .-]{1,100}$');
+  static final _branch = RegExp(r'^ສາຂາ [\u0E81-\u0ECF\u0EDC-\u0EDF() .-]{1,100}$');
   static const _heading = 'ລາຍລະອຽດສະຖານະ';
   // Never forward a free-form line after a timestamp. If the site adds a
   // new status, require review instead of displaying an older one as current.
