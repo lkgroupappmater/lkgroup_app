@@ -686,7 +686,10 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
     final destination = '${r['destination'] ?? ''}'.trim();
     final route = '${origin.isEmpty ? '—' : origin} → ${destination.isEmpty ? '—' : destination}';
     final integration = r['integration'];
-    final notice = ['planned', 'connection_required'].contains(integration)
+    final portal = integration == 'portal';
+    final notice = portal
+        ? null
+        : ['planned', 'connection_required'].contains(integration)
         ? t('connection')
         : integration == 'verification_required'
         ? t('verify')
@@ -761,10 +764,10 @@ class _DomesticTrackingScreenState extends State<_DomesticTrackingSession> with 
                 ),
               ),
             Text(
-              '${t('synced')}: ${DomesticTrackingService.laoDate(r['synced_at'])}',
+              "${t(portal ? 'portalConfirmed' : 'synced')}: ${DomesticTrackingService.laoDate(r['synced_at'])}",
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            Text(
+            if (!portal) Text(
               '${t('checked')}: ${DomesticTrackingService.laoDate(r['checked_at'])}',
               style: Theme.of(context).textTheme.bodySmall,
             ),

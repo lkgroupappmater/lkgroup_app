@@ -34,6 +34,96 @@ const connectionWords = <String, List<String>>{
     "Refresh list",
     "ໂຫຼດລາຍການໃໝ່",
   ],
+  'portal': [
+    "아누씻 이력 가져오기",
+    "Manual Anousith import",
+    "ນຳເຂົ້າປະຫວັດ Anousith ດ້ວຍຕົນເອງ",
+  ],
+  'ansPortal': [
+    "아누씻 로그인 · 이력 가져오기",
+    "Anousith sign-in and history import",
+    "ເຂົ້າສູ່ Anousith ແລະ ນຳເຂົ້າປະຫວັດ",
+  ],
+  'ansLogin': [
+    "아누씻 공식 사이트 열기",
+    "Open the Anousith website",
+    "ເປີດເວັບໄຊ Anousith",
+  ],
+  'ansLoginHelp': [
+    "아누씻에서 +85620 뒤의 전화번호 8자리와 비밀번호를 입력하세요. 다른 직원 계정으로 바꾸려면 아누씻에서 로그아웃하고 다시 로그인하세요. LK에는 비밀번호를 저장하지 않습니다.",
+    "On Anousith, enter the 8 digits after +85620 and your password. To switch staff accounts, sign out on Anousith and sign in again. LK does not store the password.",
+    "ຢູ່ເວັບໄຊ Anousith ໃຫ້ປ້ອນເບີໂທ 8 ຕົວຫຼັງ +85620 ແລະ ລະຫັດຜ່ານ. ຫາກຕ້ອງການປ່ຽນບັນຊີພະນັກງານ ໃຫ້ອອກຈາກລະບົບ Anousith ແລ້ວເຂົ້າໃໝ່. LK ບໍ່ເກັບລະຫັດຜ່ານ.",
+  ],
+  'ansOpenFailed': [
+    "브라우저에서 app.anousith.express/login을 열어 주세요.",
+    "Open app.anousith.express/login in your browser.",
+    "ໃຫ້ເປີດ app.anousith.express/login ໃນບຣາວເຊີ.",
+  ],
+  'ansCopyHelp': [
+    "아누씻 상단에서 LK에 등록된 송장을 검색하세요. 결과에서 송장번호와 날짜·시간이 있는 배송 이력만 복사해 아래에 붙여넣으세요. 이름·전화번호·요금·비밀번호는 제외하세요.",
+    "Search for a waybill registered in LK at the top of Anousith. Paste only the waybill number and dated tracking events with times. Exclude names, phone numbers, charges and passwords.",
+    "ຄົ້ນຫາເລກໃບສົ່ງທີ່ລົງທະບຽນໃນ LK ຢູ່ດ້ານເທິງຂອງ Anousith. ຄັດລອກແລະວາງສະເພາະເລກໃບສົ່ງ ແລະ ປະຫວັດທີ່ມີວັນທີແລະເວລາ. ບໍ່ໃຫ້ລວມຊື່, ເບີໂທ, ຄ່າບໍລິການ ຫຼື ລະຫັດຜ່ານ.",
+  ],
+  'ansNumber': [
+    "LK에 등록한 송장번호 13자리",
+    "13-digit waybill number in LK",
+    "ເລກໃບສົ່ງ 13 ຕົວໃນ LK",
+  ],
+  'ansTimeline': [
+    "복사한 송장번호와 배송 이력",
+    "Copied number and tracking history",
+    "ເລກໃບສົ່ງ ແລະ ປະຫວັດທີ່ຄັດລອກ",
+  ],
+  'ansPreview': [
+    "미리보기",
+    "Preview",
+    "ເບິ່ງກ່ອນ",
+  ],
+  'ansConfirmHelp': [
+    "송장번호와 배송 이력이 원본과 일치하고 개인정보가 없는지 확인하세요. 반영하면 LK 웹과 앱에서 조회할 수 있습니다.",
+    "Check that the number and events match the original and contain no personal details. Confirmed events appear on the LK website and app.",
+    "ກວດວ່າເລກໃບສົ່ງແລະປະຫວັດກົງກັບຕົ້ນສະບັບ ແລະ ບໍ່ມີຂໍ້ມູນສ່ວນຕົວ. ຫຼັງຢືນຢັນແລ້ວຈະເບິ່ງໄດ້ໃນເວັບ ແລະ ແອັບ LK.",
+  ],
+  'ansConfirm': [
+    "확인 후 이력 반영",
+    "Confirm and import",
+    "ຢືນຢັນແລະນຳເຂົ້າ",
+  ],
+  'ansSaved': [
+    "배송 이력을 반영했습니다. 새 이력은 다시 가져와 주세요.",
+    "History imported. Repeat for future updates.",
+    "ນຳເຂົ້າປະຫວັດແລ້ວ. ນຳເຂົ້າອີກຄັ້ງເມື່ອມີຂໍ້ມູນໃໝ່.",
+  ],
+  'ansBadNumber': [
+    "입력한 번호와 복사한 송장번호가 같은지 확인하세요. 13자리 송장 한 건만 붙여넣으세요.",
+    "Paste one 13-digit waybill. Its number must match the one you entered.",
+    "ວາງພຽງໜຶ່ງເລກໃບສົ່ງ 13 ຕົວທີ່ກົງກັບເລກທີ່ປ້ອນ.",
+  ],
+  'ansLong': [
+    "한 송장의 결과를 32,000자 이내로 붙여넣으세요.",
+    "Paste up to 32,000 characters for one waybill.",
+    "ວາງຂໍ້ມູນຂອງໃບສົ່ງດຽວ ບໍ່ເກີນ 32,000 ຕົວອັກສອນ.",
+  ],
+  'ansNoHistory': [
+    "배송 이력을 읽지 못했습니다. 송장번호와 하단의 날짜·시간·배송 상태까지 복사하세요.",
+    "No readable events. Include the waybill number and the dates, times and statuses below the summary.",
+    "ອ່ານປະຫວັດບໍ່ໄດ້. ຄັດລອກເລກໃບສົ່ງ ແລະ ວັນທີ, ເວລາ ແລະ ສະຖານະທາງລຸ່ມ.",
+  ],
+  'ansNotFound': [
+    "LK에 등록된 아누씻 송장을 찾지 못했습니다. 업체와 번호를 확인하세요.",
+    "This Anousith waybill was not found in LK. Check the carrier and number.",
+    "ບໍ່ພົບໃບສົ່ງ Anousith ໃນ LK. ກວດຊື່ບໍລິສັດ ແລະ ເລກໃບສົ່ງ.",
+  ],
+  'ansUnavailable': [
+    "아누씻을 사용 중이고 별도 API 자동 조회가 꺼져 있을 때만 이력을 가져올 수 있습니다.",
+    "Manual import is available when Anousith is active and automatic API tracking is off.",
+    "ນຳເຂົ້າດ້ວຍຕົນເອງໄດ້ເມື່ອເປີດໃຊ້ Anousith ແລະ ປິດການຕິດຕາມອັດຕະໂນມັດຜ່ານ API.",
+  ],
+  'ansChanged': [
+    "송장 정보가 변경되었습니다. 다시 미리보기 후 확인하세요.",
+    "Waybill changed. Preview again before confirming.",
+    "ຂໍ້ມູນໃບສົ່ງປ່ຽນແລ້ວ. ເບິ່ງກ່ອນອີກຄັ້ງແລ້ວຈຶ່ງຢືນຢັນ.",
+  ],
   'automatic': [
     "자동 조회",
     "Automatic tracking",
