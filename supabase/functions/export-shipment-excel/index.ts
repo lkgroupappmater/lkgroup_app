@@ -10,7 +10,8 @@ import {applyFreightMinimum,FREIGHT_MINIMUM_VERSION} from './freight-minimum.mjs
 import {rewriteWorksheetRows,worksheetRowEntries,worksheetMetadata} from './worksheet-rows.mjs';
 import { applyUnknownPrefixZones } from './unknown-zone.mjs';
 import { applyCustomerIdWorkbook, ID_WORKBOOK_VERSION } from './customer-id-workbook.mjs';
-import { canReuseValidatedBase } from './validated-base.mjs';
+import { canReadBaseForExport } from './validated-base.mjs';
+import {EXCEL_SHARED_COMPATIBILITY_VERSION,normalizeExcelSharedFormulas} from './excel-shared-compatibility.mjs';
 import {captureSharedFormulaMasters,restoreSharedFormulaMasters,recoverDeliverySelectorMasters,validateWorkbookFormulas} from './workbook-integrity.mjs';
 import { receiptOrderFormulas, fixedDiscountFormulas } from './receipt-order.mjs';
 import { formatStatementAmounts } from './statement-amount-format.mjs';
@@ -2191,21 +2192,56 @@ if (!routeKey || !Number.isInteger(shipmentYear) || !voyage) {
       .select('route_key,route_label,file_name,storage_path,prefer_for_export,policy_summary,updated_at')
       .eq('route_key', routeKey).eq('active', true).maybeSingle();
     if (baseTemplateError) throw baseTemplateError;
-    if(isBaseRefresh&&!workerRequest&&canReuseValidatedBase(baseTemplate,baseSync,ID_WORKBOOK_VERSION)){
+    const canReadBase=(state:any)=>canReadBaseForExport(baseTemplate,state,ID_WORKBOOK_VERSION,null,workerRequest,EXCEL_SHARED_COMPATIBILITY_VERSION);
+    if(isBaseRefresh&&canReadBase(baseSync)){
       const {data:blob,error:downloadError}=await admin.storage.from('shipment-excel-templates').download(baseTemplate.storage_path);
       if(downloadError||!blob)throw downloadError??new Error('검증된 BASE 다운로드 실패');
       const {data:latest,error:latestError}=await admin.from('excel_base_sync_state').select('revision,completed_revision,status').eq('route_key',routeKey).single();
       if(latestError)throw latestError;
-      if(canReuseValidatedBase(baseTemplate,latest,ID_WORKBOOK_VERSION)){
+      if(canReadBase(latest)){
         let downloadBytes=new Uint8Array(await blob.arrayBuffer());
         let minimumIntegrity=baseTemplate.policy_summary.integrity;
+        const needsCompatibility=minimumIntegrity.excel_shared_formula_compatibility?.version!==EXCEL_SHARED_COMPATIBILITY_VERSION;
+        let publish=false;
+        if(needsCompatibility){
+          const parts=await unzipWorkbook(downloadBytes,{Unzip});
+          const compatibility=normalizeExcelSharedFormulas(parts);
+          minimumIntegrity={...minimumIntegrity,excel_shared_formula_compatibility:compatibility};
+          if(compatibility.expanded_groups){
+            minimumIntegrity={...minimumIntegrity,...validateWorkbookFormulas(parts),package_integrity:validateWorkbookPackage(parts)};
+            downloadBytes=await zipWorkbook(parts,{Zip,ZipPassThrough});
+          }
+          publish=true;
+        }
         if(minimumIntegrity.freight_minimum_version!==FREIGHT_MINIMUM_VERSION||minimumIntegrity.discount_identity?.version!==DISCOUNT_MATCH_VERSION||minimumIntegrity.package_integrity?.version!==WORKBOOK_PACKAGE_VERSION||(minimumIntegrity.approved_fonts??minimumIntegrity.template_styles?.approved_fonts)?.version!==APPROVED_FONT_VERSION) {
           const fixed=await repairMinimumBytes(downloadBytes,baseTemplate.updated_at,routeKey,true);downloadBytes=fixed.bytes;minimumIntegrity={...minimumIntegrity,...fixed.integrity,base_compaction:{...minimumIntegrity.base_compaction,...fixed.integrity.base_compaction}};
-          if(fixed.repair.changed_count) {
-            const basePath=`base/${routeKey}/${crypto.randomUUID()}_${baseTemplate.file_name}`;
-            await storeVerifiedMinimum(admin,basePath,downloadBytes,baseTemplate.file_name);
-            const saved=await admin.rpc('lk_commit_validated_excel_base',{p_route_key:routeKey,p_revision:baseRevision,p_exporter_revision:exporterRevision,p_old_path:baseTemplate.storage_path,p_old_updated_at:baseTemplate.updated_at,p_path:basePath,p_file_name:baseTemplate.file_name,p_version:ID_WORKBOOK_VERSION,p_integrity:{...minimumIntegrity,stored_download_verified:true},p_actor:authData.user.id});
-            if(saved.error||!saved.data)throw saved.error??new Error('BASE가 변경되었습니다. 목록을 새로고침해 주세요.');
+          publish||=Boolean(fixed.repair.changed_count);
+        }
+        if(publish){
+          if(minimumIntegrity.lightweight_release){
+            const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',downloadBytes)),v=>v.toString(16).padStart(2,'0')).join('');
+            minimumIntegrity={...minimumIntegrity,lightweight_release:{...minimumIntegrity.lightweight_release,sha256,byte_size:downloadBytes.length}};
+          }
+          const basePath=`base/${routeKey}/${crypto.randomUUID()}_${baseTemplate.file_name}`;
+          await storeVerifiedMinimum(admin,basePath,downloadBytes,baseTemplate.file_name);
+          const saved=await admin.rpc('lk_commit_validated_excel_base',{p_route_key:routeKey,p_revision:baseRevision,p_exporter_revision:exporterRevision,p_old_path:baseTemplate.storage_path,p_old_updated_at:baseTemplate.updated_at,p_path:basePath,p_file_name:baseTemplate.file_name,p_version:ID_WORKBOOK_VERSION,p_integrity:{...minimumIntegrity,stored_download_verified:true},p_actor:authData.user.id});
+          if(saved.error||!saved.data){
+            // An RPC transport failure can arrive after a successful commit.
+            // Re-read only after a definitive CAS conflict and only use a
+            // verified winner derived from the same source and DB revision.
+            if(!/BASE_(?:INPUT|UPLOAD)_CHANGED_RETRY/.test(saved.error?.message||''))throw saved.error??new Error('BASE 저장 확인 실패');
+            await admin.storage.from('shipment-excel-templates').remove([basePath]);
+            const [current,latestState]=await Promise.all([
+              admin.from('shipment_excel_base_templates').select('file_name,storage_path,policy_summary').eq('route_key',routeKey).eq('active',true).single(),
+              admin.from('excel_base_sync_state').select('revision,completed_revision,status').eq('route_key',routeKey).single(),
+            ]);
+            const winner=current.data,winningIntegrity=winner?.policy_summary?.integrity;
+            if(current.error||latestState.error||winner?.file_name!==baseTemplate.file_name||winner?.policy_summary?.previous_storage_path!==baseTemplate.storage_path||
+              latestState.data?.revision!==baseRevision||winningIntegrity?.excel_shared_formula_compatibility?.version!==EXCEL_SHARED_COMPATIBILITY_VERSION||
+              !canReadBaseForExport(winner,latestState.data,ID_WORKBOOK_VERSION,null,false,EXCEL_SHARED_COMPATIBILITY_VERSION))throw saved.error;
+            const winnerFile=await admin.storage.from('shipment-excel-templates').download(winner.storage_path);
+            if(winnerFile.error||!winnerFile.data)throw winnerFile.error??new Error('최신 BASE 재확인 실패');
+            downloadBytes=new Uint8Array(await winnerFile.data.arrayBuffer());minimumIntegrity=winningIntegrity;
           }
         }
         const exportPath=`${routeKey}/${shipmentYear}/00/${crypto.randomUUID()}_${baseTemplate.file_name}`;

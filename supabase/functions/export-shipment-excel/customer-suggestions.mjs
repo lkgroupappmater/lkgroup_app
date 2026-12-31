@@ -329,7 +329,7 @@ function addReviewCapture(source) {
 
 export function bindCustomerSuggestions(bytes) {
   let source = Array.from(bytes, b => String.fromCharCode(b)).join('');
-  if (source.includes(reviewMarker)) return null;
+  if (source.includes(reviewMarker) || /^\s*'\s*LK_RECEIPT_REVIEW_V2\s*$/m.test(source)) return null;
   if (source.includes(marker)) return Uint8Array.from(addReviewCapture(source), c=>c.charCodeAt(0));
   const event = /^[ \t]*(?:(?:Private|Public)\s+)?Sub\s+Workbook_SheetChange\s*\(/gim;
   const matches = [...source.matchAll(event)];

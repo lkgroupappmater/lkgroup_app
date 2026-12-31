@@ -9,3 +9,12 @@ export function canReuseValidatedBase(template, sync, version) {
   Number(policy.validated_source_revision)===Number(sync.revision) &&
   integrity?.stored_download_verified===true && integrity.shared_formula_errors===0);
 }
+
+// A worker acquires a lease before calling the exporter. Only a file already
+// validated against the exact, completed revision may use the format migration.
+export function canReadBaseForExport(template,sync,version,period,worker,compatibilityVersion){
+ const migrate=template?.policy_summary?.integrity?.excel_shared_formula_compatibility?.version!==compatibilityVersion;
+ if(worker&&!migrate)return false;
+ const state=migrate&&sync?.status==='running'?{...sync,status:'ready'}:sync;
+ return canReuseValidatedBase(template,state,version,period);
+}

@@ -1,6 +1,7 @@
 import {applyDiscountMatching} from './discount-workbook.mjs';
 import {finishTemplateStyleGuard} from './template-style-guard.mjs';
 import {FREIGHT_MINIMUM_VERSION} from './freight-minimum.mjs';
+import {normalizeExcelSharedFormulas} from './excel-shared-compatibility.mjs';
 import {validateWorkbookFormulas} from './workbook-integrity.mjs';
 import {compactWorkbook,validateWorkbookPackage} from './workbook-package.mjs';
 import {consumeWorkbookFinalization} from './finalization-preparation.mjs';
@@ -9,7 +10,8 @@ import {upgradeStatementMacros} from './statement-macros.mjs';
 export function finalizeWorkbook(files:Record<string,Uint8Array>){
  const prepared=consumeWorkbookFinalization(files);
  const discount=applyDiscountMatching(files);
- const integrity={...validateWorkbookFormulas(files),discount_identity:discount,freight_minimum_version:FREIGHT_MINIMUM_VERSION,freight_minimum_changed:prepared.freightMinimumChanged};
+ const sharedCompatibility=normalizeExcelSharedFormulas(files);
+ const integrity={...validateWorkbookFormulas(files),excel_shared_formula_compatibility:sharedCompatibility,discount_identity:discount,freight_minimum_version:FREIGHT_MINIMUM_VERSION,freight_minimum_changed:prepared.freightMinimumChanged};
  const macro=upgradeStatementMacros(files);
  // Audit the installed entry point without returning contacts or module text.
  const customerSuggestions={
