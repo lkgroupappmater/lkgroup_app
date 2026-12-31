@@ -272,7 +272,7 @@ void main() {
           '22-12-2026, 15:44\nກຳລັງຍ້າຍໄປສາຂາປາຍທາງ\n'
           '22-12-2026, 15:25\nຢູ່ສາຂາຕົ້ນທາງ';
       final copied = [
-        '#1 ຜົນການຄົ້ນຫາ: $n', 'ແຂວງ ກ', 'ແຂວງ ຂ', 'ສາຂາ ກ', 'ສາຂາ ຂ',
+        '#1 ຜົນການຄົ້ນຫາ: $n', 'ແຂວງ ກ', 'ແຂວງ ຂ', 'ສາຂາ ເໜືອ', 'ສາຂາ ໜຶ່ງ',
         'ເລກບິນ:', n, 'ຈາກ: ທົດສອບ', 'ເຖິງ: ທົດສອບ', 'ໂທ: 00000000',
         'ສາຂາ ຄ', 'ຄ່າບໍລິການ: 10,000 ກີບ', 'Total 10,000 KIP',
         'ລາຍລະອຽດສະຖານະ', '24-12-2026, 16:54', 'ຈັດສົ່ງສຳເລັດແລ້ວ',
@@ -280,7 +280,7 @@ void main() {
         '22-12-2026, 15:25', ' ຢູ່ສາຂາຕົ້ນທາງ', '-', ' ລໍຖ້າສາຂາຮັບເຄື່ອງ', 'ເລີ່ມກວດສອບ',
       ].join('\r\n');
       final input = AnsPortalInput.fromCopy(n, copied);
-      expect(input.text, '$n\nສາຂາ ກ\nສາຂາ ຂ\n$history');
+      expect(input.text, '$n\nສາຂາ ເໜືອ\nສາຂາ ໜຶ່ງ\n$history');
       expect(AnsPortalInput.fromCopy(n, input.text).body, input.body);
       expect(AnsPortalInput.fromCopy(n, '$n\n$history').text, '$n\n$history');
       expect(() => AnsPortalInput.fromCopy(n, '$n\n$history\n24-12-2026, 17:00\nໂທ: 00000000'),
