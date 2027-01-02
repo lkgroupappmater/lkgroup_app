@@ -7,6 +7,8 @@ import '../core/app_colors.dart';
 import '../core/route_catalog.dart';
 import '../services/excel_bulk_management_service.dart';
 import '../services/excel_export_service.dart';
+import '../services/auth_service.dart';
+import '../models/app_user.dart';
 import '../services/excel_import_queue_service.dart';
 import '../services/receipt_settlement_service.dart';
 import '../services/settlement_snapshot_service.dart';
@@ -25,6 +27,9 @@ class ExcelExportScreen extends StatefulWidget {
 class _ExcelExportScreenState extends State<ExcelExportScreen> {
   String _l(String value) => OperationalLocalizations.text(widget.language, value);
   String _routeText(String value) => RouteCatalog.localizedLabel(value, widget.language);
+
+  bool get _canDownloadFull => ExcelExportService.instance.canDownloadFull;
+  bool get _canImport => AuthService.instance.currentUser?.role == UserRole.admin;
 
   final _queue = ExcelImportQueueService.instance;
 
@@ -111,17 +116,17 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
     });
     try {
       final batches = await ExcelExportService.instance.listBatches();
-      final bases = await ExcelExportService.instance.listBaseTemplates();
+      final bases = _canDownloadFull ? await ExcelExportService.instance.listBaseTemplates() : const <ExcelExportBatch>[];
       if (!mounted) return;
       setState(() {
-        _batches = batches;
+        _batches = _canDownloadFull ? batches : batches.where((b) => int.tryParse(b.voyage) != 0).toList();
         _bases = bases;
         _route = null;
         _year = null;
         _voyage = null;
-        _message = batches.isEmpty
+        _message = _batches.isEmpty
             ? '실제 화물 데이터가 등록된 운송 경로/년도/항차가 없습니다.'
-            : '등록된 운송 경로·년도·항차를 선택하고 검색해 주세요. BASE는 바로 다운로드할 수 있습니다.';
+            : _canDownloadFull ? '등록된 운송 경로·년도·항차를 선택하고 검색해 주세요. BASE는 바로 다운로드할 수 있습니다.' : '';
       });
     } catch (e) {
       if (mounted) setState(() => _message = '목록 불러오기 실패: $e');
@@ -131,6 +136,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
   }
 
   Future<void> _upload() async {
+    if (!_canImport) return;
     try {
       final accepted = await _queue.pickAndEnqueueOne();
       if (!mounted) return;
@@ -145,6 +151,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
   }
 
   Future<void> _recalculate() async {
+    if (!_canDownloadFull) return;
     final selected = _selected;
     if (selected == null || _recalculating) return;
 
@@ -251,6 +258,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
   }
 
   Future<void> _pickBase() async {
+    if (!_canDownloadFull) return;
     final selected = await showModalBottomSheet<ExcelExportBatch>(context: context, builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
       ListTile(title: Text(_l('최신 BASE Excel 다운로드'))),
       for (final base in _bases) ListTile(title: Text(_routeText(base.routeLabel)), onTap: () => Navigator.pop(context, base)),
@@ -358,15 +366,15 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
             const SizedBox(height: 12),
 
             // 업로드는 항차 선택과 완전히 독립.
-            FilledButton.icon(
+            if (_canImport) FilledButton.icon(
               onPressed: _recalculating ? null : _upload,
               icon: const Icon(Icons.upload_file_outlined),
               label: Text(_l('Excel 파일 업로드')),
             ),
 
-            OutlinedButton(onPressed: _bases.isEmpty || _exporting || _recalculating ? null : _pickBase, child: Text(_l('최신 BASE Excel 다운로드 · 고객 ID / 배송 정보'))),
+            if (_canDownloadFull) OutlinedButton(onPressed: _bases.isEmpty || _exporting || _recalculating ? null : _pickBase, child: Text(_l('최신 BASE Excel 다운로드 · 고객 ID / 배송 정보'))),
 
-            if (_queue.jobs.isNotEmpty) ...[
+            if (_canImport && _queue.jobs.isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(
                 _l('업로드 진행 현황'),
@@ -390,7 +398,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
             ),
             const SizedBox(height: 5),
             Text(
-              _l('실제 등록된 항차만 검색할 수 있습니다. 검색 후 재연산·다운로드 버튼이 표시됩니다.'),
+              _canDownloadFull ? _l('실제 등록된 항차만 검색할 수 있습니다. 검색 후 재연산·다운로드 버튼이 표시됩니다.') : _downloadText('항차를 선택하면 입고 내역만 Excel로 내려받을 수 있습니다.', 'Select a voyage to download the cargo list.', 'ເລືອກຖ້ຽວເພື່ອດາວໂຫຼດລາຍການສິນຄ້າ.'),
               style: TextStyle(
                 fontSize: 12,
                 color: AppColors.textSecondary,
@@ -473,7 +481,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
               onPressed: _selected == null || _recalculating || _exporting ? null : () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ExcelStatementControlsScreen(language: widget.language, batch: _selected!))),
               child: Text(_l('배송 매칭 확인 · 명세서 번호 잠금 / 수동 지정')),
             ),
-            OutlinedButton.icon(
+            if (_canDownloadFull) OutlinedButton.icon(
               onPressed: _selected == null || _recalculating || _exporting
                   ? null
                   : _recalculate,
@@ -506,7 +514,7 @@ class _ExcelExportScreenState extends State<ExcelExportScreen> {
               label: Text(_downloadText( '입고 내역만 Excel', 'Cargo list only · Excel', 'Excel · ລາຍການຮັບສິນຄ້າ')),
             ),
             const SizedBox(height: 8),
-            FilledButton.icon(
+            if (_canDownloadFull) FilledButton.icon(
               onPressed: _selected == null || _exporting || _recalculating
                   ? null
                   : () => _export(),

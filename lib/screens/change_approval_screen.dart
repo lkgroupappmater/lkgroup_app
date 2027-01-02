@@ -1249,11 +1249,11 @@ class _ChangeApprovalScreenState extends State<ChangeApprovalScreen> with AutoRe
             Text(_l('현재 연락처: ${request['current_phone'] ?? ''}')),
             const Divider(height: 20),
             Text(
-              _l('요청 회원: ${request['claimant_name'] ?? ''} '
-              '(${request['requester_email'] ?? ''})'),
+              '${_l('수취인')}: ${request['claimant_name'] ?? ''}',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             Text(_l('요청 연락처: ${request['claimant_phone'] ?? ''}')),
+            Text('${widget.language == AppLanguage.english ? 'Submitted by' : widget.language == AppLanguage.lao ? 'ບັນຊີຜູ້ຍື່ນຄຳຂໍ' : '요청 계정'}: ${request['requester_email'] ?? ''}'),
             if ('${request['note'] ?? ''}'.trim().isNotEmpty)
               Text(_l('확인 메모: ${request['note']}')),
             const SizedBox(height: 10),

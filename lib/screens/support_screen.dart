@@ -361,6 +361,7 @@ class _SupportDetailState extends State<SupportDetailScreen> {
   Widget build(BuildContext context) {
     final r = _row,
         messages = List<Map<String, dynamic>>.from(r?['messages'] ?? []),
+        audit = widget.manager ? List<Map<String, dynamic>>.from(r?['team_reply_history'] ?? []) : <Map<String, dynamic>>[],
         pending = r?['deletion_requested_at'] != null,
         replied = messages.any((m) => m['sender_role'] == 'admin');
     return Scaffold(
@@ -436,6 +437,19 @@ class _SupportDetailState extends State<SupportDetailScreen> {
                                             widget.language, 'delete')))
                                   ])
                               ]))),
+                if (audit.isNotEmpty)
+                  ExpansionTile(
+                    title: Text(s('답신 변경 이력 · 최종 담당자', 'Team reply history · last editor', 'ປະຫວັດແກ້ໄຂຄຳຕອບ · ຜູ້ແກ້ໄຂລ່າສຸດ')),
+                    subtitle: Text('${audit.first['actor']}'),
+                    children: [
+                      for (final entry in audit)
+                        ListTile(
+                          title: Text('${entry['actor']} · #${entry['message_id']} · '
+                              '${entry['action'] == 'send' ? s('작성', 'Written', 'ຂຽນ') : AppStrings.get(widget.language, entry['action'] == 'delete' ? 'delete' : 'edit')}'),
+                          subtitle: Text('${DateTime.tryParse('${entry['at']}')?.toLocal() ?? entry['at']}'),
+                        ),
+                    ],
+                  ),
                 if (_error != null)
                   Text(_error!, style: const TextStyle(color: Colors.red)),
                 Wrap(spacing: 8, children: [

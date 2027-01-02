@@ -57,6 +57,11 @@ class ExcelExportService {
   ExcelExportService._();
   static final ExcelExportService instance = ExcelExportService._();
 
+  bool get canDownloadFull {
+    final role = AuthService.instance.currentUser?.role;
+    return role == UserRole.admin || role == UserRole.staff;
+  }
+
   Future<List<ExcelExportBatch>> listBatches() async {
     if (!SupabaseConfig.isConfigured) return const [];
 
@@ -72,7 +77,7 @@ class ExcelExportService {
   }
 
   Future<List<ExcelExportBatch>> listBaseTemplates() async {
-    if (!SupabaseConfig.isConfigured) return const [];
+    if (!canDownloadFull || !SupabaseConfig.isConfigured) return const [];
     final rows = await SupabaseService.client.from('shipment_excel_base_templates').select('route_key,route_label').eq('active', true).order('route_label');
     return rows.map((r) => ExcelExportBatch(routeKey: '${r['route_key']}', routeLabel: '${r['route_label']}', year: DateTime.now().year, voyage: '00', hasBaseTemplate: true)).toList();
   }
@@ -85,6 +90,7 @@ class ExcelExportService {
         message: 'Supabase 설정을 확인해 주세요.',
       );
     }
+    if (!cargoOnly && !canDownloadFull) throw StateError('전체 엑셀은 직원 이상만 내려받을 수 있습니다.');
     if (!cargoOnly && !batch.hasVoyageTemplate && !batch.hasBaseTemplate) {
       throw StateError(
         '${batch.routeLabel} 기본 Excel 폼이 DB에 등록되어 있지 않습니다.',

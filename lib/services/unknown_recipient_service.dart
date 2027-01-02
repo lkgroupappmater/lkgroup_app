@@ -15,6 +15,13 @@ class UnknownRecipientService {
         .toList(growable: false);
   }
 
+  Future<Map<String, dynamic>> editDetails(String shipmentId) async {
+    final row = await SupabaseService.client.from('shipments')
+        .select('consignee_name,consignee_phone,notes')
+        .eq('id', int.parse(shipmentId)).single();
+    return Map<String, dynamic>.from(row);
+  }
+
   Future<void> resolveUnknownFromSearch({
     required String shipmentId,
     required String consigneeName,

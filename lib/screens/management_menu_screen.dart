@@ -289,12 +289,6 @@ class _ManagementMenuScreenState extends State<ManagementMenuScreen> with Shared
           'page': ExcelBulkManagementScreen(language: widget.language),
         },
         {
-          'label': _m('할인 적용 관리'),
-          'icon': Icons.percent_outlined,
-          'menuKey': 'discount_management',
-          'page': DiscountManagementScreen(language: widget.language),
-        },
-        {
           'label': _m('시내.지방 배송 list 관리'),
           'icon': Icons.local_shipping_outlined,
           'menuKey': 'local_delivery_management',
@@ -310,6 +304,12 @@ class _ManagementMenuScreenState extends State<ManagementMenuScreen> with Shared
 
     if (_isAdmin || _isStaff) {
       items.addAll([
+        {
+          'label': _m('할인 적용 관리'),
+          'icon': Icons.percent_outlined,
+          'menuKey': 'discount_management',
+          'page': DiscountManagementScreen(language: widget.language),
+        },
         {
           'label': supportTitle(widget.language),
           'icon': Icons.request_quote_outlined,

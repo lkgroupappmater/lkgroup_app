@@ -58,7 +58,9 @@ export function createCargoListHandler({createClient,url,anonKey,serviceKey,zip,
    const form=await loadForm(admin,routeKey,year,voyage);
    if(!rows.length&&form.kind!=='voyage')return json(404,{error:'선택 항차의 입고 원본 또는 조회 가능한 화물이 없습니다.'});
    const safe=v=>String(v).replace(/[^A-Za-z0-9_-]/g,'_');
-   const fileName=`${safe(route.file_prefix||routeKey)}_${year}_V${safe(voyage)}_CARGO_LIST.xlsx`,path=`${routeKey}/${year}/V${safe(voyage)}/${uuid()}_${fileName}`;
+   const fileName=`${safe(route.file_prefix||routeKey)}_${year}_V${safe(voyage)}_CARGO_LIST.xlsx`;
+   const folder=profile.role==='partner'?`partner-cargo/${auth.user.id}`:`${routeKey}/${year}/V${safe(voyage)}`;
+   const path=`${folder}/${uuid()}_${fileName}`;
    const meta={route:route.display_name,year,voyage,language:body.language,fullForm:profile.role!=='partner'};
    const build=f=>buildCargoWorkbookResult(rows,{...meta,layoutSource:f.kind},zip,f.bytes);
    let result=build(form);
