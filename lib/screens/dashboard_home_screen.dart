@@ -394,7 +394,7 @@ class _DashboardHomeBodyState extends State<DashboardHomeBody> with AutoRefreshS
             ..._visibleNotices.map(_noticeCard),
             const SizedBox(height: 14),
             OutlinedButton.icon(
-              onPressed: () => _open(context, CompanyContentScreen(language: widget.language)),
+              onPressed: () => _open(context, CompanyContentScreen(language: widget.language, canManageNaver: _isManager)),
               icon: const Icon(Icons.business_outlined),
               label: Text(sharedText(widget.language,'회사 소개·활동·자료실','Company / activities / resources','ບໍລິສັດ / ກິດຈະກຳ / ຂໍ້ມູນ')),
             ),

@@ -2113,15 +2113,15 @@ Deno.serve(async (req) => {
   if (authError || !authData.user) return json(401, { error: '로그인 정보를 확인할 수 없습니다.' });
 
   const { data: profile, error: profileError } = workerRequest
-    ? {data:{role:'admin'},error:null}
+    ? {data:{role:'admin',approval_status:'approved',deletion_status:'active',deleted_at:null},error:null}
     : await admin
     .from('profiles')
-    .select('role')
+    .select('role,approval_status,deletion_status,deleted_at')
     .eq('id', authData.user.id)
     .maybeSingle();
   if (profileError) return json(500, { error: profileError.message });
-  if (!profile || !['admin', 'staff', 'partner'].includes(profile.role)) {
-    return json(403, { error: '관리자·직원·협력/파트너사 권한이 필요합니다.' });
+  if (!profile || !['admin', 'staff'].includes(profile.role) || profile.approval_status !== 'approved' || (profile.deletion_status ?? 'active') !== 'active' || profile.deleted_at != null) {
+    return json(403, { error: '전체 엑셀은 승인된 직원 또는 총괄 관리자만 내려받을 수 있습니다.' });
   }
 
   try {

@@ -596,6 +596,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   }
 
   Future<void> _cancelDeletion(Map<String, dynamic> item) async {
+    if (!_isAdmin && !_isStaff) return;
     final id = '${item['id']}';
     setState(() => _busy = true);
     try {
@@ -611,6 +612,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
   }
 
   Future<void> _deleteNow(Map<String, dynamic> item) async {
+    if (!_isAdmin && !_isStaff) return;
     final id = '${item['id']}';
     final box = '${item['box_number'] ?? ''}';
     final confirmed = await showDialog<bool>(
@@ -708,7 +710,7 @@ class _CargoManagementScreenState extends State<CargoManagementScreen> with Auto
                   if ('${item['notes'] ?? item['special_note_auto'] ?? ''}'.trim().isNotEmpty || '${item['special_note_auto'] ?? ''}'.trim().isNotEmpty)
                     DeliveryNoteHighlight(row: item, child: _infoRow(_l('비고'), '${item['notes'] ?? ''}'.trim().isNotEmpty ? '${item['notes']}' : '${item['special_note_auto'] ?? ''}')),
             const SizedBox(height: 8),
-            Row(
+            if (_isAdmin || _isStaff) Row(
               children: [
                 Expanded(
                   child: OutlinedButton(

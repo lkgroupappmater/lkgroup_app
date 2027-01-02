@@ -12,8 +12,10 @@ class CompanyContentScreen extends StatefulWidget {
     super.key,
     required this.language,
     this.loadArticles,
+    this.canManageNaver = false,
   });
   final AppLanguage language;
+  final bool canManageNaver;
   final Future<List<Map<String, dynamic>>> Function()? loadArticles;
   @override
   State<CompanyContentScreen> createState() => _CompanyContentScreenState();
@@ -148,6 +150,19 @@ class _CompanyContentScreenState extends State<CompanyContentScreen> {
                     .toList(),
                 onChanged: (v) => _selectCategory(v ?? 'all'),
               ),
+              if (widget.canManageNaver && const {'company', 'activity', 'csr'}.contains(_category))
+                OutlinedButton(
+                  onPressed: () async {
+                    final opened = await launchUrl(
+                      Uri.https('lkgrouptrading.com', '/').replace(fragment: 'archive/$_category'),
+                      mode: LaunchMode.externalApplication,
+                    );
+                    if (!opened && mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_s('사이트를 열 수 없습니다.', 'Could not open the website.', 'ເປີດເວັບໄຊບໍ່ໄດ້.'))));
+                    }
+                  },
+                  child: Text(_s('웹에서 네이버 글 관리', 'Manage Naver posts on the website', 'ຈັດການບົດຄວາມ Naver ໃນເວັບໄຊ')),
+                ),
               SubmitSearchField(
                 controller: _searchController,
                 searchLabel: _s('검색', 'Search', 'ຄົ້ນຫາ'),

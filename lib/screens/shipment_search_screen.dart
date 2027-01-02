@@ -255,26 +255,34 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   }
   Future<void> _claimUnknownCargo(Map<String, dynamic> row) async {
     final user = widget.currentUser;
-    if (user == null ||
-        (user.role != UserRole.member && user.role != UserRole.admin)) {
-      return;
+    if (user == null) return;
+    final canEdit = user.role == UserRole.staff || user.role == UserRole.admin;
+    if (user.role != UserRole.member && !canEdit) return;
+    var details = row;
+    if (canEdit) {
+      try {
+        details = await UnknownRecipientService.instance.editDetails('${row['id']}');
+        if (!mounted || widget.currentUser?.id != user.id || widget.currentUser?.role != user.role) return;
+      } catch (error) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+        return;
+      }
     }
-    final isAdmin = user.role == UserRole.admin;
 
     final name = TextEditingController(
-      text: isAdmin ? '${row['consignee_name'] ?? ''}' : user.name,
+      text: canEdit ? '${details['consignee_name'] ?? ''}' : user.name,
     );
     final phone = TextEditingController(
-      text: isAdmin ? '${row['consignee_phone'] ?? ''}' : user.phone,
+      text: canEdit ? '${details['consignee_phone'] ?? ''}' : user.phone,
     );
-    final note = TextEditingController(text: '${row['notes'] ?? ''}');
+    final note = TextEditingController(text: '${details['notes'] ?? ''}');
 
     final confirmed = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text(
               _l(
-                isAdmin
+                canEdit
                     ? '수취인 불명 화물 정보 입력'
                     : '본인 화물 확인 및 정정 요청',
               ),
@@ -299,7 +307,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                     controller: name,
                     decoration: InputDecoration(
                       labelText:
-                          _l(isAdmin ? '수취인 이름 / 회사명' : '본인 이름'),
+                          _l(canEdit ? '수취인 이름 / 회사명' : '본인 이름'),
                       border: const OutlineInputBorder(),
                     ),
                   ),
@@ -308,7 +316,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                     controller: phone,
                     keyboardType: TextInputType.phone,
                     decoration: InputDecoration(
-                      labelText: _l(isAdmin ? '연락처' : '본인 연락처'),
+                      labelText: _l(canEdit ? '연락처' : '본인 연락처'),
                       border: const OutlineInputBorder(),
                     ),
                   ),
@@ -319,9 +327,9 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                     maxLines: 3,
                     decoration: InputDecoration(
                       labelText:
-                          _l(isAdmin ? '비고' : '확인 참고 내용 (선택)'),
+                          _l(canEdit ? '비고' : '확인 참고 내용 (선택)'),
                       hintText: _l(
-                        isAdmin
+                        canEdit
                             ? '필요한 경우 비고를 입력해 주세요.'
                             : '물품 내용, 발송인 등 관리자 확인에 도움이 되는 내용을 입력해 주세요.',
                       ),
@@ -331,7 +339,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                   const SizedBox(height: 8),
                   Text(
                     _l(
-                      isAdmin
+                      canEdit
                           ? '관리자는 입력한 수취인 정보를 바로 반영하고 영수번호/구획을 다시 계산합니다.'
                           : '요청 승인 후 수취인 정보가 반영되며 영수번호는 해당 항차 기준으로 처리됩니다.',
                     ),
@@ -351,7 +359,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, true),
                 child: Text(
-                  _l(isAdmin ? '수취인 정보 적용' : '본인 화물 확인 요청'),
+                  _l(canEdit ? '수취인 정보 적용' : '본인 화물 확인 요청'),
                 ),
               ),
             ],
@@ -359,9 +367,9 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
         ) ??
         false;
 
-    if (confirmed) {
+    if (confirmed && mounted && widget.currentUser?.id == user.id && widget.currentUser?.role == user.role) {
       try {
-        if (isAdmin) {
+        if (canEdit) {
           await UnknownRecipientService.instance.resolveUnknownFromSearch(
             shipmentId: '${row['id']}',
             consigneeName: name.text,
@@ -380,7 +388,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              isAdmin
+              canEdit
                   ? _l('수취인 정보를 반영했습니다.')
                   : _l('관리자에게 본인 화물 확인 및 정정 요청을 보냈습니다.'),
             ),
@@ -392,7 +400,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              isAdmin
+              canEdit
                   ? '${_l('수취인 정보 적용 실패')}: $error'
                   : '${_l('본인 화물 확인 요청 실패')}: $error',
             ),
@@ -411,8 +419,8 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
       return const SizedBox.shrink();
     }
     final role = widget.currentUser!.role;
-    final canOpen = role == UserRole.member || role == UserRole.admin;
-    final isAdmin = role == UserRole.admin;
+    final canEdit = role == UserRole.staff || role == UserRole.admin;
+    final canOpen = role == UserRole.member || canEdit;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -453,7 +461,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
         const SizedBox(height: 4),
         Text(
           _l(
-            isAdmin
+            canEdit
                 ? '관리자는 확인이 필요한 화물을 눌러 수취인 이름과 연락처를 바로 입력·수정할 수 있습니다.'
                 : '본인 화물이 확인되면 해당 화물을 눌러 이름과 연락처를 입력하고 확인 요청할 수 있습니다.',
           ),
@@ -511,7 +519,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
               ),
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
-                onTap: canOpen && (!pending || isAdmin)
+                onTap: canOpen && (!pending || canEdit)
                     ? () => _claimUnknownCargo(row)
                     : null,
                 child: Padding(
@@ -561,7 +569,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                               final saved=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>UnknownCargoMediaScreen(language:widget.language,row:row)));
                               if(saved==true&&mounted)await _loadUnknownRecipientCargo();
                             },child:Text(intakeText(widget.language,'media'))),
-                            if (pending && !isAdmin) ...[
+                            if (pending && !canEdit) ...[
                               const SizedBox(height: 6),
                               Text(
                                 _l('확인 요청 대기'),
@@ -575,7 +583,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                           ],
                         ),
                       ),
-                      if (canOpen && (!pending || isAdmin))
+                      if (canOpen && (!pending || canEdit))
                         Padding(
                           padding: const EdgeInsets.only(left: 8, top: 18),
                           child: Container(
@@ -589,7 +597,7 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              isAdmin
+                              canEdit
                                   ? _l('화물을 눌러 정보 입력/수정')
                                   : _l('화물을 눌러 본인 확인 요청'),
                               textAlign: TextAlign.center,
@@ -665,127 +673,152 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
   bool _isLookupOnly(Map<String, dynamic> row) =>
       row['contact_lookup'] == true || row['invoice_suffix_match'] == true || row['company_match'] == true;
 
+  String get _staffCorrectionLabel => widget.language == AppLanguage.english
+      ? 'Request recipient correction'
+      : widget.language == AppLanguage.lao ? 'ຂໍແກ້ໄຂຜູ້ຮັບ' : '수취인 정정 요청';
+
+  String _staffInvoiceSuffix(Map<String, dynamic> row) {
+    final number = '${row['invoice_number'] ?? ''}'.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+    return number.length < 4 ? '' : number.substring(number.length - 4);
+  }
+
   Future<void> _requestInvoiceCorrection(Map<String, dynamic> row) async {
     final user = widget.currentUser;
-    if (user == null || user.role != UserRole.member) return;
-    final note = TextEditingController();
+    if (user == null || (user.role != UserRole.member && user.role != UserRole.staff)) return;
+    final staff = user.role == UserRole.staff;
     final pending = row['correction_pending'] == true;
     if (pending) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_l('이미 관리자 확인 대기 중인 요청이 있습니다.'))),
       );
-      note.dispose();
       return;
     }
 
-    final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: Text(
-              widget.language == AppLanguage.english
-                  ? 'Request cargo information correction'
-                  : widget.language == AppLanguage.lao
-                      ? 'ຂໍແກ້ໄຂຂໍ້ມູນສິນຄ້າ'
-                      : '본인 화물 확인 및 정보 정정 요청',
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${_routeText(row['route'])} / '
-                    '${_localizedYearValue(row['shipment_year'])} / '
-                    '${_localizedVoyageValue(row['voyage'])}\n'
-                    '${_l('화물번호')}: ${row['box_number'] ?? '-'}\n'
-                    '${_l('송장번호')}: ${row['invoice_number'] ?? '-'}',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    widget.language == AppLanguage.english
-                        ? 'For privacy, the current recipient name and phone are hidden. Your verified profile name and phone will be sent to an administrator.'
-                        : widget.language == AppLanguage.lao
-                            ? 'ເພື່ອຄວາມລັບ ຊື່ ແລະ ເບີໂທຜູ້ຮັບປັດຈຸບັນຈະບໍ່ສະແດງ. ຂໍ້ມູນບັນຊີຂອງທ່ານຈະຖືກສົ່ງໃຫ້ຜູ້ບໍລິຫານ.'
-                            : '개인정보 보호를 위해 현재 등록된 수취인 이름과 연락처는 표시하지 않습니다. 회원정보의 이름과 연락처로 관리자에게 확인을 요청합니다.',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  const SizedBox(height: 10),
-                  Text('${_l('이름')}: ${user.name}'),
-                  Text('${_l('연락처')}: ${user.phone}'),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: note,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      labelText: widget.language == AppLanguage.english
-                          ? 'Reference details (optional)'
-                          : widget.language == AppLanguage.lao
-                              ? 'ຂໍ້ມູນອ້າງອີງ (ບໍ່ບັງຄັບ)'
-                              : '확인 참고 내용 (선택)',
-                      hintText: widget.language == AppLanguage.english
-                          ? 'Sender, item description, or other details'
-                          : widget.language == AppLanguage.lao
-                              ? 'ຜູ້ສົ່ງ, ລາຍການສິນຄ້າ ຫຼື ຂໍ້ມູນອື່ນ'
-                              : '발송인, 물품 내용 등 확인에 도움이 되는 정보',
-                      border: const OutlineInputBorder(),
+    final note = TextEditingController();
+    final name = TextEditingController(text: staff ? '' : user.name);
+    final phone = TextEditingController(text: staff ? '' : user.phone);
+    final suffix = staff ? _staffInvoiceSuffix(row) : _invoiceCtrl.text;
+    try {
+      final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(
+                widget.language == AppLanguage.english
+                    ? 'Request cargo information correction'
+                    : widget.language == AppLanguage.lao
+                        ? 'ຂໍແກ້ໄຂຂໍ້ມູນສິນຄ້າ'
+                        : staff ? _staffCorrectionLabel : '본인 화물 확인 및 정보 정정 요청',
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_routeText(row['route'])} / '
+                      '${_localizedYearValue(row['shipment_year'])} / '
+                      '${_localizedVoyageValue(row['voyage'])}\n'
+                      '${_l('화물번호')}: ${row['box_number'] ?? '-'}\n'
+                      '${_l('송장번호')}: ${row['invoice_number'] ?? '-'}',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text(_l('취소')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: Text(
-                  widget.language == AppLanguage.english
-                      ? 'Send request'
-                      : widget.language == AppLanguage.lao
-                          ? 'ສົ່ງຄຳຂໍ'
-                          : '확인 요청 보내기',
+                    const SizedBox(height: 12),
+                    if (staff) ...[
+                      TextField(
+                        controller: name,
+                        decoration: InputDecoration(labelText: _l('수취인 이름 / 회사명')),
+                      ),
+                      TextField(
+                        controller: phone,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(labelText: _l('연락처')),
+                      ),
+                      const SizedBox(height: 10),
+                    ] else ...[
+                      Text(
+                        widget.language == AppLanguage.english
+                            ? 'For privacy, the current recipient name and phone are hidden. Your verified profile name and phone will be sent to an administrator.'
+                            : widget.language == AppLanguage.lao
+                                ? 'ເພື່ອຄວາມລັບ ຊື່ ແລະ ເບີໂທຜູ້ຮັບປັດຈຸບັນຈະບໍ່ສະແດງ. ຂໍ້ມູນບັນຊີຂອງທ່ານຈະຖືກສົ່ງໃຫ້ຜູ້ບໍລິຫານ.'
+                                : '개인정보 보호를 위해 현재 등록된 수취인 이름과 연락처는 표시하지 않습니다. 회원정보의 이름과 연락처로 관리자에게 확인을 요청합니다.',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      const SizedBox(height: 10),
+                      Text('${_l('이름')}: ${user.name}'),
+                      Text('${_l('연락처')}: ${user.phone}'),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: note,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        labelText: widget.language == AppLanguage.english
+                            ? 'Reference details (optional)'
+                            : widget.language == AppLanguage.lao
+                                ? 'ຂໍ້ມູນອ້າງອີງ (ບໍ່ບັງຄັບ)'
+                                : '확인 참고 내용 (선택)',
+                        hintText: widget.language == AppLanguage.english
+                            ? 'Sender, item description, or other details'
+                            : widget.language == AppLanguage.lao
+                                ? 'ຜູ້ສົ່ງ, ລາຍການສິນຄ້າ ຫຼື ຂໍ້ມູນອື່ນ'
+                                : '발송인, 물품 내용 등 확인에 도움이 되는 정보',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ) ??
-        false;
-
-    if (confirmed) {
-      try {
-        await ShipmentService.instance.requestInvoiceCorrection(
-          shipmentId: '${row['id']}',
-          invoiceSuffix: _invoiceCtrl.text,
-          claimantName: user.name,
-          claimantPhone: user.phone,
-          note: note.text,
-        );
-        if (!mounted) return;
-        setState(() => row['correction_pending'] = true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              widget.language == AppLanguage.english
-                  ? 'The cargo correction request was sent to an administrator.'
-                  : widget.language == AppLanguage.lao
-                      ? 'ສົ່ງຄຳຂໍແກ້ໄຂສິນຄ້າໃຫ້ຜູ້ບໍລິຫານແລ້ວ.'
-                      : '관리자에게 본인 화물 확인 및 정보 정정 요청을 보냈습니다.',
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text(_l('취소')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: Text(
+                    widget.language == AppLanguage.english
+                        ? 'Send request'
+                        : widget.language == AppLanguage.lao
+                            ? 'ສົ່ງຄຳຂໍ'
+                            : '확인 요청 보내기',
+                  ),
+                ),
+              ],
             ),
+          ) ??
+          false;
+
+      if (!confirmed || !mounted || widget.currentUser?.id != user.id || widget.currentUser?.role != user.role) return;
+      await ShipmentService.instance.requestInvoiceCorrection(
+        shipmentId: '${row['id']}',
+        invoiceSuffix: suffix,
+        claimantName: name.text,
+        claimantPhone: phone.text,
+        note: note.text,
+      );
+      if (!mounted || widget.currentUser?.id != user.id || widget.currentUser?.role != user.role) return;
+      setState(() => row['correction_pending'] = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.language == AppLanguage.english
+                ? 'The cargo correction request was sent to an administrator.'
+                : widget.language == AppLanguage.lao
+                    ? 'ສົ່ງຄຳຂໍແກ້ໄຂສິນຄ້າໃຫ້ຜູ້ບໍລິຫານແລ້ວ.'
+                    : '관리자에게 수취인 정정 요청을 보냈습니다.',
           ),
-        );
-      } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${_l('본인 화물 확인 요청 실패')}: $error')),
-          );
-        }
+        ),
+      );
+    } catch (error) {
+      if (mounted && widget.currentUser?.id == user.id) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
       }
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      note.dispose();
+      name.dispose();
+      phone.dispose();
     }
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    note.dispose();
   }
 
   void _toggle(String id) {
@@ -1628,6 +1661,11 @@ class _ShipmentSearchBodyState extends State<ShipmentSearchBody> with AutoRefres
                 children: [
                   _row(_l('화물번호'), '${r['box_number'] ?? ''}'),
                   _row(_l('송장번호'), '${r['invoice_number'] ?? ''}'),
+                  if (widget.currentUser?.role == UserRole.staff && _staffInvoiceSuffix(r).isNotEmpty)
+                    TextButton(
+                      onPressed: r['correction_pending'] == true ? null : () => _requestInvoiceCorrection(r),
+                      child: Text(_staffCorrectionLabel),
+                    ),
                   _row(_l('화물개수'), '$quantity${_l('개')}'),
                   _row(
                     _l('무게 / 크기'),
